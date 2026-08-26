@@ -1,0 +1,145 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Overview
+
+Vectorized backtesting platform for equity/forex strategies, with an Interactive Brokers
+live-trading module that reuses the same strategy code. Strategies are Python classes that
+subclass `Backtest` and override `logic()`; signals are boolean pandas Series over the whole
+price history, not an event loop.
+
+## Commands
+
+Dependencies (pinned, old - see Gotchas):
+
+```bash
+pip install -r requirements.txt
+```
+
+Run a backtest: write a strategy subclass, set `Settings`, build a reader, call `run()`.
+`main.py` holds a sample strategy but has no entry point of its own - drive it from your own
+script or a REPL:
+
+```python
+from Backtest.settings import Settings
+from Backtest.data_reader import ReaderFactory
+from main import StrategySMALong
+
+Settings.read_from = "csv_files"                 # hdf | csv_file | csv_files | at
+Settings.read_from_csv_path = "stock_data"
+s = StrategySMALong("MyRun")
+s.run(ReaderFactory(Settings.read_from, Settings.read_from_csv_path))
+print(s.trade_list)
+```
+
+Tests (must run from the repo root - baseline paths are built from `os.getcwd()`):
+
+```bash
+python -m unittest Tests.test_refactored_integration -v      # all, pandas engine
+python -m unittest Tests.test_refactored_integration.TestRefactoredSMA.test_portfolio_strategies
+python Tests/test_refactored_integration.py                  # NOTE: forces Settings.backtest_engine = "spark"
+```
+
+`Tests/` has no `__init__.py`, so `unittest discover -s Tests` fails; use the dotted module
+path above. The two test methods use `subTest` internally, so per-symbol cases cannot be
+selected from the command line - filter by editing `cls.stock_list` in `setUpClass`.
+
+Flask UI (skeleton only, three template routes):
+
+```bash
+FLASK_APP=Middleware FLASK_ENV=development flask run   # or ./start_flask.ps1 on Windows
+```
+
+## Architecture
+
+### Backtest pipeline
+
+`Backtest.run(reader)` -> `_run_portfolio` -> `engine.run` -> per-asset `_processing` ->
+aggregate -> `Portfolio` -> `build_trade_list`.
+
+1. **Read** ([Backtest/data_reader.py](Backtest/data_reader.py)) - `ReaderFactory` picks a
+   `BaseReader` subclass by `Settings.read_from`. Every reader exposes `.keys` (asset names)
+   and `.read_data(key) -> (name, DataFrame)` with a `Date` DatetimeIndex and OHLCV columns.
+   `run()` expects the `ReaderFactory` object itself, not a dict of frames.
+2. **Per-asset processing** ([Backtest/engines.py](Backtest/engines.py)) -
+   `PandasEngine._processing` is a **pure static function**: it takes the asset tuple plus the
+   `logic`/`postprocessing` callables and returns a `SingleAssetResult`. `SparkEngine` reuses
+   that same function inside an RDD `map`, extracting the callables off `self.bt` first so the
+   whole `Backtest` object is never serialized. Any new per-asset state must be threaded
+   through as an argument, not stashed on `self`, or Spark mode breaks.
+3. **Signals** ([Backtest/processing.py](Backtest/processing.py)) - `generate_trade_signals`
+   turns raw boolean conditions into edge-triggered signals, applies the `*_delay` shifts, and
+   merges long and short legs into `all_merged` (a `Long` and a `Short` column holding
+   Buy/Sell/Short/Cover strings). `match_trans_prices` looks up the fill price on the
+   `Settings.*_on` column at each signal date; `generate_trades` pairs entries with exits and
+   computes `price_fluctuation_dollar`.
+4. **Aggregation** - each engine concatenates the per-asset results column-wise into DataFrames
+   indexed by date with one column per asset, returned as a plain dict.
+   `Backtest._run_portfolio` unpacks that dict onto `AggTransPrice` / `AggTrades`.
+5. **Portfolio** ([Backtest/portfolio.py](Backtest/portfolio.py)) - the only bar-by-bar loop.
+   Rolls weights/cash/value forward, executes buy/sell/short/cover on dates present in the
+   transaction-price indexes, sizes positions via `_position_sizer`
+   (`Settings.position_size_type`: `pct` | `share` | `amount` | `custom`), and builds the
+   equity curve. Weights are a numpy array of **share counts** (negative for shorts).
+6. **Results** ([Backtest/results.py](Backtest/results.py)) - `build_trade_list` joins trades
+   to portfolio weights and produces the final per-trade P&L DataFrame on `self.trade_list`.
+
+### Writing a strategy
+
+Override `logic(self, current_asset, cond)` and assign boolean Series to the `Cond` dataclass
+([Backtest/processing.py](Backtest/processing.py)); nothing is returned. Optional hooks:
+`preprocessing(data)` (runs once, before any asset - for cross-sectional ranking) and
+`postprocessing(data, cond)` (runs right after `logic`, for stops/take-profits). `Cond` also
+carries `apply_stop(C.BUY | C.SHORT, current_asset, stop_length)`, which ORs a trailing/fixed
+stop into the exit condition. Long-only and short-only are both fine - `Cond._combine()` fills
+missing legs with `False`.
+
+Indicators ([Backtest/indicators.py](Backtest/indicators.py)) subclass `Indicator` and do their
+work in `__call__`, so strategy code reads `sma5()` rather than `sma5`. Timeframe helpers
+(`time_frame_set` / `time_frame_restore`) live in [Backtest/algos.py](Backtest/algos.py).
+
+Column and trade-list names are centralized in [Backtest/constants.py](Backtest/constants.py) -
+use `C.CLOSE`, `C.BUY`, `C.ENTRY_PRICE` etc. rather than string literals in new code (older
+code still has literals).
+
+### Settings
+
+[Backtest/settings.py](Backtest/settings.py) is a plain class of class attributes - global
+mutable state read at various points during a run, not passed around. Mutate it before
+constructing the strategy (`backtest_engine` is read in `Backtest.__init__`) and before calling
+`run()`. Tests mutate it globally, so test ordering can matter.
+
+### Live trading
+
+[auto_trading/automated_trading.py](auto_trading/automated_trading.py) composes `EWrapper` +
+`EClient` into `IBApp`, which runs an IB scanner, streams historical bars into `self.data`,
+then in `run_strategy` re-instantiates the strategy each cycle with `real_time=True` and
+diffs the resulting open trades against live IB positions/orders to place market orders.
+`real_time=True` routes data through `prepare_data()`, which aggregates intraday bars into
+daily candles and drops the incomplete last bar when
+`Settings.use_complete_candles_only`. `auto_trading/mapping.json` maps `SYMBOL.CURRENCY` keys
+to IB contract fields.
+
+## Gotchas
+
+- **`auto_trading` is stale** relative to the recent backtest refactor: it imports
+  `DataReader` (now `ReaderFactory`) and reads `settings.account_number`,
+  `settings.account_stop_use`, `settings.send_email` as module-level attributes that no longer
+  exist on the `Settings` class. Expect to fix these before that module runs.
+- **`Settings.read_from` defaults to `"csvFiles"`**, which `ReaderFactory` rejects; valid keys
+  are `hdf`, `csv_file`, `csv_files`, `at`. The `__main__` block in
+  [Backtest/platform_core.py](Backtest/platform_core.py) is likewise stale (uses `"csvFile"`
+  and passes `data.data`).
+- **`Backtest/config.py` is gitignored** and must be created locally - it supplies db
+  credentials for `database_stuff.py` and `sender_email` / `receiver_email` / `password` for
+  the email alerts in `auto_trading`.
+- **Column-order assert**: `_run_portfolio` asserts reader keys match `buy_price` columns.
+  A strategy that never buys leaves that frame empty and trips the assert (flagged as a TODO
+  in the code).
+- **Old pinned deps**: pandas 0.25.1 / numpy 1.18.1. The code uses APIs removed in modern
+  versions (`np.Inf` in [Backtest/utils.py](Backtest/utils.py), `DataFrame.append` in
+  `auto_trading`, `applymap` in the tests). Keep the pins in mind before "modernizing" a call.
+- Tests validate against Excel baselines under `Tests/{Long,Short,Both}` exported from
+  AmiBroker-style results; `Tests/Unused` holds retired baselines. Any change to signal timing,
+  fill price, or position sizing will show up as a full-trade-list diff printed by `compdf`.

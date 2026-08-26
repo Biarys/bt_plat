@@ -1,0 +1,162 @@
+# TODO
+
+Consolidated from architecture review. Ordered roughly by priority within each tier -
+earlier items unblock or de-risk later ones.
+
+## Tier 0 - correctness bugs (fix before anything else)
+
+- [ ] **No cash constraint on position sizing.** `Portfolio._execute_buy`
+      ([Backtest/portfolio.py](Backtest/portfolio.py#L86)) sizes every buy off `self.value`
+      and never checks `avail_amount`. `avail_amount` is currently write-only - decremented
+      and incremented but never read - so simultaneous signals can invest well over 100% of
+      capital with no error. Needs both a cash check and a priority rule for which signals get
+      funded when capital is scarce.
+- [ ] **Spark workers silently diverge from `Settings`.** `Settings` is imported at module
+      scope and read live inside `generate_trade_signals` / `match_trans_prices`
+      ([Backtest/processing.py](Backtest/processing.py#L5)), which run on Spark workers.
+      Workers re-import fresh and get class defaults, not the driver's mutated values (e.g.
+      `buy_delay`, `buy_on`). Pandas and Spark engines can produce different results with no
+      warning. Root fix is the `Settings` refactor below.
+- [ ] **`buy_on`/`sell_on`/etc. + `*_delay` can express look-ahead.** E.g. `buy_on="Open"`
+      with `buy_delay=0` fills at the open of the same bar whose close generated the signal.
+      Needs one modeled "execution timing" concept instead of two independent knobs.
+- [ ] **No fees, slippage, or spread anywhere.** `Portfolio.fees` is initialized
+      ([Backtest/portfolio.py:21](Backtest/portfolio.py#L21)) and never touched.
+- [ ] **No split/dividend adjustment** on raw OHLCV data - a split reads as a fake price crash.
+- [ ] **Two independent computations of portfolio value** (`self.value` maintained in the bar
+      loop vs. `_generate_equity_curve` recomputing from weights × fluctuation) with nothing
+      asserting they agree.
+
+## Tier 1 - structural refactors
+
+- [ ] **Replace global `Settings` with a per-run config object** (frozen dataclass, or at
+      least an instance passed explicitly through the pipeline instead of a class with mutable
+      class attributes). Prerequisite for: correct Spark behavior, running multiple
+      configs/backtests concurrently, and the optimization module.
+  - [ ] Drop dead `Settings` keys while touching this: `generate_ranks`, `rank_file_name`,
+        `order_ranks_desc`, `save_temp_parquet`, `log_name` (verified zero uses outside
+        `settings.py`).
+- [ ] **Introduce a `BacktestResult` object** separating strategy / runner / result. Currently
+      `Backtest` re-assigns onto `self.agg_*` "to maintain compatibility"
+      ([Backtest/platform_core.py:98](Backtest/platform_core.py#L98)), and `auto_trading` has
+      to re-instantiate the strategy every cycle to avoid state leaking between runs
+      ([auto_trading/automated_trading.py:465](auto_trading/automated_trading.py#L465)). A real
+      result object also unblocks run comparison, the optimizer, and serializing a run for the
+      chart API.
+- [ ] **De-duplicate the aggregation block** copy-pasted between `PandasEngine.run` and
+      `SparkEngine.run` ([Backtest/engines.py:50](Backtest/engines.py#L50) and
+      [:177](Backtest/engines.py#L177)); it also calls `pd.concat` in a loop (O(n²) copying) -
+      collect to a list and concat once.
+- [ ] **Vectorize the portfolio bar loop.** `Portfolio.run_portfolio`
+      ([Backtest/portfolio.py](Backtest/portfolio.py)) does pandas label lookups per bar
+      (`current_bar in ...index`, `.loc[current_bar, ...]`, `idx.get_loc`) inside a Python
+      loop that is inherently sequential but doesn't need pandas overhead per iteration.
+      Precompute dense numpy masks/arrays so the loop is numba-jittable.
+- [ ] **Wire up or delete unused hooks/state:** `preprocessing()` is never called from
+      anywhere; `universe_ranking`, `invested`, `cap_used` are initialized and never used;
+      `stop_length`/`custom_stop_size` are read off the strategy instance but can't vary
+      per-asset.
+- [ ] **Fix the `Indicator` return-type ambiguity.** `SMA(data, "Close", 5)` returns a Series;
+      `SMA(data, ["Close"], 5)` returns a DataFrame - `main.py` and `platform_core.py`'s own
+      `__main__` block disagree on which form to use. Commit to Series, validate at the engine
+      boundary with a real error instead of the current silent `.name` assignment failure mode.
+- [ ] **Trim the try/except/log/reraise boilerplate** repeated at every layer - it re-logs the
+      same traceback at each level without adding information. Prefer validating at boundaries.
+
+## Tier 2 - missing features (build in this order)
+
+- [ ] **Stats/results module**: CAGR, Sharpe/Sortino, max drawdown + duration, exposure, win
+      rate, profit factor, MAE/MFE, monthly returns table, benchmark comparison. Biggest
+      functional gap - `database_stuff.py` has the schema commented out already.
+- [ ] **Cost model**: per-share/bps commission, spread, short borrow, interest on idle cash.
+- [ ] **Universe selection / ranking**, built on a resurrected `preprocessing()` hook plus the
+      Tier 0 capital-scarcity priority rule.
+- [ ] **Optimizer** (grid search first, then random, then walk-forward) - depends on the
+      per-run config object above.
+- [ ] **Persistence layer**: wire `database_stuff.py` into the actual pipeline; run registry
+      keyed by strategy + config hash.
+- [ ] **Testing**: current suite is a single golden-file diff against Excel baselines
+      (`Tests/{Long,Short,Both}`), so any Tier 0 fix (fees, leverage cap) invalidates every
+      baseline at once with no way to localize a break. Add unit tests on synthetic data for
+      `generate_trade_signals`, `_position_sizer`, and cash accounting, plus invariants (cash
+      never negative, weights zero after exit, equity == start + sum of trade profits).
+
+## Charting feature
+
+- [ ] **Delete vendored Highcharts** ([GLOBAL/highcharts/](GLOBAL/highcharts/)) - Highstock
+      6.1.1, proprietary/non-commercial license, currently committed to the repo. The two
+      existing prototypes ([Middleware/templates/chart.html](Middleware/templates/chart.html),
+      [GLOBAL/tradingview/index.html](GLOBAL/tradingview/index.html)) already use TradingView
+      Lightweight Charts from CDN (Apache-2.0) instead - nothing is lost by removing it.
+- [ ] **Plot registry on `Cond`**: strategies currently compute indicator values (e.g. `sma5()`
+      in `logic()`) and throw them away - only buy/sell/short/cover booleans survive into
+      `Cond`. Add `cond.plot(name, series, pane=..., color=...)` so indicator values ride back
+      through `SingleAssetResult` (must stay off `self` - `PandasEngine._processing` is a pure
+      static function reused by `SparkEngine` inside an RDD map).
+  - [ ] Memoize `Indicator.__call__` while touching this - `sma5()` is currently evaluated
+        multiple times per strategy run.
+- [ ] **Server computes, client only renders.** Do not use KLineChart's/any chart library's
+      built-in indicator engine for strategy indicators - feed precomputed series in as
+      overlays so the chart can never disagree with the backtest.
+- [ ] **Signal markers from `build_trade_list`** - entry/exit price, date, direction already
+      exist per trade; map directly onto chart markers, no new plumbing needed.
+- [ ] **Add a real API layer** to `Middleware` (currently three template routes, zero data
+      endpoints): `/api/bars`, `/api/run` (returns a windowed `BacktestResult`), `/ws/stream`
+      for live push. Flask 1.1.2 + polling won't do live push - either Flask-SocketIO or start
+      new work on FastAPI. Redis (already in `requirements.txt`, currently unused) is the
+      natural pub/sub bus between the live-trading process and web workers.
+- [ ] **"Live update" - build the code-edit loop first, live-market-data loop second** (they
+      share little):
+  - [ ] Editor (Monaco/CodeMirror) + re-run endpoint that recomputes the full visible window
+        for one symbol on every edit - no incremental indicators needed at this scale, and it
+        guarantees chart == backtest.
+  - [ ] Live IB bar close -> recompute -> push over websocket. Depends on repairing
+        `auto_trading` (see below) and on the broker-adapter split.
+- [ ] **Sandbox the strategy runner before any multi-user use.** Running user-submitted
+      strategy code is remote code execution by design. Needs a process boundary (not an
+      in-process call from a request handler), container isolation, no network, CPU/memory/
+      wall-clock caps.
+
+## Licensing / packaging
+
+- [ ] **Add a LICENSE file** (none currently exists) and decide AGPL-3.0 vs. Apache-2.0 vs.
+      source-available before taking any external contributions.
+- [ ] **Get a CLA in place before the first external PR** - trivial now (sole author), painful
+      to retrofit later.
+- [ ] **Split the IB broker adapter into its own optional module** so the core never imports
+      `ibapi`:
+  - [ ] Define a broker-agnostic `BrokerAdapter` interface
+        (`get_positions`, `get_account_value`, `submit_order`, `stream_bars`) in core, no IB
+        imports.
+  - [ ] Move `auto_trading/automated_trading.py`'s `IBApp`/`EWrapper`/`EClient` code behind
+        that interface, into a `brokers/ib/` (or similar) package that depends on `Backtest`,
+        not the other way around. (Verified: today `Backtest/` does not import `ibapi` or
+        `auto_trading` except one path string in `Backtest/settings.py:34`
+        (`path_to_mapping = r"auto_trading/mapping.json"`) - move that default into the IB
+        package itself.)
+  - [ ] Split `requirements.txt` into core deps + an IB-only extra (`ibapi==9.76.1`), and give
+        `setup.py` (currently empty) real content with `extras_require={"ib": [...]}` so
+        `pip install bt_plat` never pulls in IB's non-commercial-licensed code path unless
+        explicitly requested.
+  - [ ] Separate the SMTP/email-alerting code (`auto_trading/other.py`,
+        `Backtest/config.py` credentials) from the IB-specific code - unrelated concerns
+        currently bundled together.
+- [ ] Confirm `ibapi==9.76.1` is the official IBG LLC package, not one of the unofficial PyPI
+      mirrors (`ibapi-latest`, `ibapi-stable`) - and consider updating the pin (current IB API
+      is on the 10.x line).
+- [ ] Revisit market-data redistribution rights (IB, Quandl, or any other vendor) before any
+      feature displays vendor-sourced data to a second person's account, not just the
+      developer's own - this applies to charting more than anything else. (Deferred while no
+      website/subscriptions are planned, but re-check before adding one.)
+
+## Housekeeping (small, low-risk)
+
+- [ ] Fix `Settings.read_from` default of `"csvFiles"`, which `ReaderFactory` rejects (valid
+      keys: `hdf`, `csv_file`, `csv_files`, `at`).
+- [ ] Fix the stale `__main__` block in
+      [Backtest/platform_core.py](Backtest/platform_core.py#L136) (`read_from = "csvFile"`,
+      passes `data.data` instead of the reader object).
+- [ ] `auto_trading/automated_trading.py` imports `DataReader` (renamed to `ReaderFactory`) and
+      reads `settings.account_number`, `settings.account_stop_use`, `settings.send_email` -
+      none of which exist on the current `Settings` class. Needs a pass to resync with the
+      recent `Backtest` refactor regardless of the broker-adapter split above.
