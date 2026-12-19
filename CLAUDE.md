@@ -11,10 +11,11 @@ price history, not an event loop.
 
 ## Commands
 
-Dependencies (pinned, need Python 3.12+):
+Dependencies are managed with uv (`pyproject.toml` + `uv.lock`, Python 3.12+, 3.13 by default).
+Add or remove packages with `uv add` / `uv remove`:
 
 ```bash
-pip install -r requirements.txt
+uv sync
 ```
 
 Run a backtest: write a strategy subclass, set `Settings`, build a reader, call `run()`.
@@ -36,9 +37,9 @@ print(s.trade_list)
 Tests (must run from the repo root - baseline paths are built from `os.getcwd()`):
 
 ```bash
-python -m unittest Tests.test_refactored_integration -v      # all, pandas engine
-python -m unittest Tests.test_refactored_integration.TestRefactoredSMA.test_portfolio_strategies
-python Tests/test_refactored_integration.py                  # NOTE: forces Settings.backtest_engine = "spark"
+uv run python -m unittest Tests.test_refactored_integration -v      # all, pandas engine
+uv run python -m unittest Tests.test_refactored_integration.TestRefactoredSMA.test_portfolio_strategies
+uv run python Tests/test_refactored_integration.py                  # NOTE: forces Settings.backtest_engine = "spark"
 ```
 
 `Tests/` has no `__init__.py`, so `unittest discover -s Tests` fails; use the dotted module
@@ -48,7 +49,7 @@ selected from the command line - filter by editing `cls.stock_list` in `setUpCla
 Flask UI (skeleton only, three template routes):
 
 ```bash
-FLASK_APP=Middleware FLASK_ENV=development flask run   # or ./start_flask.ps1 on Windows
+uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
 ```
 
 ## Architecture
@@ -137,8 +138,7 @@ to IB contract fields.
 - **Column-order assert**: `_run_portfolio` asserts reader keys match `buy_price` columns.
   A strategy that never buys leaves that frame empty and trips the assert (flagged as a TODO
   in the code).
-- **Python 3.12+** is required by the pinned pandas 3.1.2 / numpy 2.5.5. Flask is still on 1.1.2,
-  which fails to import with current Jinja2.
+- **Python 3.12+** is required by the pinned pandas 3.1.2 / numpy 2.5.5.
 - Tests validate against Excel baselines under `Tests/{Long,Short,Both}` exported from
   AmiBroker-style results; `Tests/Unused` holds retired baselines. Any change to signal timing,
   fill price, or position sizing will show up as a full-trade-list diff printed by `compdf`.
