@@ -1,0 +1,276 @@
+"""
+Checks portfolio sizing, cash and equity on the real data in stock_data.
+
+Expected equity and cash are rebuilt from the trade list and close prices alone, so they do
+not share any code with Backtest/portfolio.py. Trade dates, prices and final profit are
+compared with the AmiBroker baselines where those exist.
+
+Run from the repo root:
+    python -m unittest Tests.test_portfolio_accounting
+"""
+import logging
+import os
+import sys
+import unittest
+
+import numpy as np
+import pandas as pd
+
+sys.path.append(sys.path[0] + "/..")
+import Backtest.platform_core as bt
+from Backtest.data_reader import ReaderFactory
+from Backtest.indicators import SMA
+from Backtest.settings import Settings
+
+STOCKS = ["AA", "AAPL", "DDD", "DY", "JPM", "T"]
+CLOSE_FILLS = {}
+NEXT_OPEN_FILLS = {
+    "buy_on": "Open", "sell_on": "Open", "short_on": "Open", "cover_on": "Open",
+    "buy_delay": 1, "sell_delay": 1, "short_delay": 1, "cover_delay": 1,
+}
+
+
+def sma(data, period):
+    return SMA(data, "Close", period)()
+
+
+class LongOnly(bt.Backtest):
+    def logic(self, data, cond):
+        cond.buy = sma(data, 5) > sma(data, 25)
+        cond.sell = sma(data, 5) < sma(data, 25)
+
+
+class ShortOnly(bt.Backtest):
+    def logic(self, data, cond):
+        cond.short = sma(data, 5) < sma(data, 25)
+        cond.cover = sma(data, 5) > sma(data, 25)
+
+
+class Reversal(bt.Backtest):
+    """Always in the market: every exit is also an entry in the other direction."""
+    def logic(self, data, cond):
+        cond.buy = cond.cover = sma(data, 5) > sma(data, 25)
+        cond.sell = cond.short = sma(data, 5) < sma(data, 25)
+        # separate objects, because the engine names each series
+        cond.cover = cond.cover.copy()
+        cond.short = cond.short.copy()
+
+
+class UnrelatedRules(bt.Backtest):
+    """Long and short rules often both hold, so the newest entry has to reverse the position."""
+    def logic(self, data, cond):
+        cond.buy = sma(data, 5) > sma(data, 25)
+        cond.sell = sma(data, 5) < sma(data, 25)
+        cond.short = sma(data, 30) < sma(data, 50)
+        cond.cover = sma(data, 30) > sma(data, 50)
+
+
+class ConflictingEntries(bt.Backtest):
+    """Every buy comes with a short on the same bar."""
+    def logic(self, data, cond):
+        cond.buy = sma(data, 5) > sma(data, 25)
+        cond.sell = sma(data, 5) < sma(data, 25)
+        cond.short = cond.buy.copy()
+        cond.cover = cond.sell.copy()
+
+
+def data_path(stock=None):
+    return os.path.join("stock_data", stock + ".csv") if stock else "stock_data"
+
+
+def load_closes(stocks):
+    closes = [pd.read_csv(data_path(s), index_col="Date", parse_dates=True)["Close"].rename(s)
+              for s in stocks]
+    return pd.concat(closes, axis=1).sort_index().ffill()
+
+
+def load_baseline(folder, stock):
+    prefix = "baseline_short_sma" if folder == "Short" else "baseline_sma"
+    return pd.read_excel(f"Tests/{folder}/{prefix}_5_25_{stock}.xlsx", sheet_name="Tests")
+
+
+def rebuild_from_trades(trades, closes, start_amount):
+    """
+    Equity and available cash per bar, from trades and closes only.
+    Entering a trade, long or short, sets aside its entry value. Exiting gives back that
+    value plus the trade's profit.
+    """
+    equity = np.full(len(closes), float(start_amount))
+    cash = np.full(len(closes), float(start_amount))
+    exits = pd.to_datetime(trades["Date_exit"], errors="coerce")
+    for (_, trade), exit_date in zip(trades.iterrows(), exits):
+        sign = 1 if trade["Direction"] == "Long" else -1
+        size, entry = trade["Weight"], trade["Entry_price"]
+        first = closes.index.get_loc(trade["Date_entry"])
+        last = len(closes) if pd.isna(exit_date) else closes.index.get_loc(exit_date)
+        equity[first:last] += sign * size * (closes[trade["Symbol"]].values[first:last] - entry)
+        cash[first:last] -= size * entry
+        profit = sign * size * (trade["Exit_price"] - entry)
+        equity[last:] += profit
+        cash[last:] += profit
+    return equity, cash
+
+
+def expected_unrelated_trades(stock, delay):
+    """
+    Walks the bars one at a time holding a single position, and returns
+    (direction, entry date, exit date) per trade for UnrelatedRules. Exit is None if still open.
+    """
+    close = load_closes([stock])[stock]
+    average = {n: close.rolling(n).mean().round(4) for n in (5, 25, 30, 50)}
+
+    def turns_true(condition):
+        previous = condition.shift(1).fillna(False).astype(bool)
+        return (condition & ~previous).shift(delay).fillna(False).astype(bool).values
+
+    buy = turns_true(average[5] > average[25])
+    sell = turns_true(average[5] < average[25])
+    short = turns_true(average[30] < average[50])
+    cover = turns_true(average[30] > average[50])
+
+    trades, held, entry = [], None, None
+    for i, date in enumerate(close.index):
+        enter_long, enter_short = buy[i] and not sell[i], short[i] and not cover[i]
+        target = held
+        if (held == "Long" and sell[i]) or (held == "Short" and cover[i]):
+            target = None
+        if enter_long and enter_short:
+            target = None
+        elif enter_long:
+            target = "Long"
+        elif enter_short:
+            target = "Short"
+        if target != held:
+            if held:
+                trades.append((held, entry, date))
+            held, entry = target, date
+    if held:
+        trades.append((held, entry, None))
+    return trades
+
+
+class AccountingTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        logging.disable(logging.INFO)
+
+    @classmethod
+    def tearDownClass(cls):
+        logging.disable(logging.NOTSET)
+
+    def setUp(self):
+        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
+        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
+        Settings.backtest_engine = "pandas"
+
+    def run_backtest(self, strategy, stock=None, settings=CLOSE_FILLS):
+        for key, value in settings.items():
+            setattr(Settings, key, value)
+        result = strategy("accounting")
+        result.run(ReaderFactory("csv_file" if stock else "csv_files", data_path(stock)))
+        return result
+
+
+class TestReversal(AccountingTestCase):
+    def test_trades_match_long_and_short_baselines(self):
+        """Dates and prices don't depend on size, so they must equal the two one-sided runs."""
+        columns = ["Trade", "Date", "Price", "Ex. Price"]
+        for stock in STOCKS:
+            with self.subTest(stock):
+                trades = self.run_backtest(Reversal, stock).trade_list
+                actual = trades[["Direction", "Date_entry", "Entry_price", "Exit_price"]].copy()
+                actual.columns = columns
+                expected = pd.concat([load_baseline("Long", stock), load_baseline("Short", stock)])
+                actual, expected = [
+                    df[columns].sort_values(["Date", "Trade"]).reset_index(drop=True)
+                    for df in (actual, expected)]
+                self.assertEqual(actual["Trade"].tolist(), expected["Trade"].tolist())
+                self.assertEqual(actual["Date"].tolist(), expected["Date"].tolist())
+                for column in ["Price", "Ex. Price"]:
+                    np.testing.assert_allclose(actual[column].values.astype(float),
+                                               expected[column].values.astype(float), atol=0.006)
+
+    def test_every_trade_is_sized_from_previous_close_equity(self):
+        for stock in ["AAPL", "DDD"]:
+            with self.subTest(stock):
+                trades = self.run_backtest(Reversal, stock).trade_list
+                closes = load_closes([stock])
+                equity, _ = rebuild_from_trades(trades, closes, Settings.start_amount)
+                before_entry = closes.index.get_indexer(trades["Date_entry"]) - 1
+                expected = np.floor(equity[before_entry] * Settings.pct_invest
+                                    / trades["Entry_price"].values.astype(float))
+                self.assertTrue((expected > 0).all())
+                np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected)
+
+
+class TestOppositeSignalReverses(AccountingTestCase):
+    """One asset holds one position: an entry closes whatever is open the other way."""
+
+    def check_trades(self, settings, delay):
+        for stock in STOCKS:
+            with self.subTest(stock):
+                trades = self.run_backtest(UnrelatedRules, stock, settings).trade_list
+                exits = pd.to_datetime(trades["Date_exit"], errors="coerce")
+                actual = [(direction, entry, None if pd.isna(exit_date) else exit_date)
+                          for direction, entry, exit_date
+                          in zip(trades["Direction"], trades["Date_entry"], exits)]
+                expected = expected_unrelated_trades(stock, delay)
+                self.assertEqual(sorted(actual, key=lambda t: t[1]), expected)
+                # make sure the data really exercises reversals both ways
+                flips = {(a[0], b[0]) for a, b in zip(expected, expected[1:]) if a[2] == b[1]}
+                self.assertEqual(flips, {("Long", "Short"), ("Short", "Long")})
+
+    def test_trades_close_fills(self):
+        self.check_trades(CLOSE_FILLS, delay=0)
+
+    def test_trades_next_open_fills(self):
+        self.check_trades(NEXT_OPEN_FILLS, delay=1)
+
+    def test_buy_and_short_on_same_bar_open_nothing(self):
+        result = self.run_backtest(ConflictingEntries, "AAPL")
+        self.assertEqual(len(result.trade_list), 0)
+        self.assertTrue((result.portfolio.value == Settings.start_amount).all())
+
+
+class TestEquityAndCash(AccountingTestCase):
+    def check(self, field, settings):
+        cases = [(strategy, "AAPL") for strategy in (LongOnly, ShortOnly, Reversal, UnrelatedRules)]
+        cases += [(LongOnly, None), (Reversal, None), (UnrelatedRules, None)]
+        for strategy, stock in cases:
+            with self.subTest(f"{strategy.__name__} {stock or 'portfolio'}"):
+                result = self.run_backtest(strategy, stock, settings)
+                closes = load_closes([stock] if stock else STOCKS)
+                equity, cash = rebuild_from_trades(result.trade_list, closes, Settings.start_amount)
+                expected = cash if field == "avail_amount" else equity
+                actual = np.asarray(getattr(result.portfolio, field), dtype=float)
+                np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4)
+
+    def test_equity_curve_close_fills(self):
+        self.check("equity_curve", CLOSE_FILLS)
+
+    def test_equity_curve_next_open_fills(self):
+        self.check("equity_curve", NEXT_OPEN_FILLS)
+
+    def test_value_close_fills(self):
+        self.check("value", CLOSE_FILLS)
+
+    def test_value_next_open_fills(self):
+        self.check("value", NEXT_OPEN_FILLS)
+
+    def test_cash_close_fills(self):
+        self.check("avail_amount", CLOSE_FILLS)
+
+    def test_cash_next_open_fills(self):
+        self.check("avail_amount", NEXT_OPEN_FILLS)
+
+    def test_final_equity_matches_baseline_profit(self):
+        for strategy, folder in [(LongOnly, "Long"), (ShortOnly, "Short")]:
+            with self.subTest(folder):
+                result = self.run_backtest(strategy)
+                profit = load_baseline(folder, "portfolio_excl_XOM")["Cum. Profit"].iloc[-1]
+                self.assertAlmostEqual(result.portfolio.equity_curve.iloc[-1],
+                                       Settings.start_amount + profit, delta=0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,17 +5,16 @@ from Backtest import constants as C
 from Backtest.settings import Settings
 from Backtest.utils import _find_signals, _remove_dups
 
-def _merge_signals(cond, out, rep, entry, col_name):
-    temp = entry.dropna()
-    if not temp.empty:
-        df = np.select(cond, out, default="")
+def _merge_signals(cond, out, rep, col_name):
+    """out is [exit label, entry label]; the exit wins if both happen on one bar."""
+    df = np.select(cond, out, default="")
+    entries = np.flatnonzero(df == out[1])
+    if len(entries) > 0:
         df = pd.DataFrame(df, index=rep.data.index, columns=[col_name])
         df = df.replace("", np.nan)
 
-        # find where first buy occured
-        first_entry = temp.index[0]
-
-        df = df.loc[first_entry:]
+        # start from the first entry that really happens, so an exit never comes first
+        df = df.iloc[entries[0]:]
         df = _remove_dups(df)
     # if there are no position entries, return empty dataframe
     else:
@@ -25,9 +24,11 @@ def _merge_signals(cond, out, rep, entry, col_name):
 
 def generate_trade_signals(rep):
     """
-    Find trade signals for current asset
-    For now, long only. 1 where buy, 0 where sell
-    Possibly add signal shift - added for now to match excel results
+    Find trade signals for current asset.
+
+    An asset holds one position at a time: a short entry also closes an open long, and a buy
+    also closes an open short. A buy and a short on the same bar contradict each other, so any
+    open position is closed and nothing is opened.
 
     Output:
         - all_merged: DataFrame containing all long and short merged positions
@@ -44,13 +45,14 @@ def generate_trade_signals(rep):
     _short_shift = short_cond.shift(Settings.short_delay)
     _cover_shift = cover_cond.shift(Settings.cover_delay)
 
-    cond_long = [(_sell_shift == 1), (_buy_shift == 1)]
-    out_long = [C.SELL, C.BUY]
-    long_df = _merge_signals(cond_long, out_long, rep, _buy_shift, C.LONG)
+    sell = _sell_shift == 1
+    cover = _cover_shift == 1
+    # an entry cancelled by its own exit on the same bar must not close the other side
+    buy = (_buy_shift == 1) & ~sell
+    short = (_short_shift == 1) & ~cover
 
-    cond_short = [(_cover_shift == 1), (_short_shift == 1)]
-    out_short = [C.COVER, C.SHORT]
-    short_df = _merge_signals(cond_short, out_short, rep, _short_shift, C.SHORT)
+    long_df = _merge_signals([sell | short, buy], [C.SELL, C.BUY], rep, C.LONG)
+    short_df = _merge_signals([cover | buy, short], [C.COVER, C.SHORT], rep, C.SHORT)
 
     all_merged = pd.concat([long_df, short_df], axis=1)
     all_merged.index.name = "Date"
@@ -172,6 +174,7 @@ class SingleAssetResult:
     short_price: pd.DataFrame = field(default_factory=pd.DataFrame)
     cover_price: pd.DataFrame = field(default_factory=pd.DataFrame)
     price_fluctuation_dollar: pd.DataFrame = field(default_factory=pd.DataFrame)
+    close: pd.DataFrame = field(default_factory=pd.DataFrame)
     trades: pd.DataFrame = field(default_factory=pd.DataFrame)
     custom_stop: pd.DataFrame = field(default_factory=pd.DataFrame)
     stop_length: pd.DataFrame = field(default_factory=pd.DataFrame)

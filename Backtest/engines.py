@@ -43,6 +43,7 @@ class PandasEngine(Engine):
             agg_short_price = pd.DataFrame()
             agg_cover_price = pd.DataFrame()
             agg_price_fluctuation_dollar = pd.DataFrame()
+            agg_close = pd.DataFrame()
             agg_trades = pd.DataFrame()
             agg_stop_length = pd.DataFrame()
             agg_custom_stop = pd.DataFrame()
@@ -53,6 +54,7 @@ class PandasEngine(Engine):
                 agg_short_price = _aggregate(agg_short_price, res.short_price)
                 agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
                 agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
+                agg_close = _aggregate(agg_close, res.close)
                 agg_trades = _aggregate(agg_trades, res.trades, ax=0)
                 if not res.stop_length.empty:
                     agg_stop_length = _aggregate(agg_stop_length, res.stop_length)
@@ -65,6 +67,7 @@ class PandasEngine(Engine):
                 "short_price": agg_short_price,
                 "cover_price": agg_cover_price,
                 "price_fluctuation_dollar": agg_price_fluctuation_dollar,
+                "close": agg_close,
                 "trades": agg_trades,
                 "stop_length": agg_stop_length,
                 "custom_stop": agg_custom_stop
@@ -109,6 +112,7 @@ class PandasEngine(Engine):
                 short_price=trans_prices_dict["short_price"],
                 cover_price=trans_prices_dict["cover_price"],
                 price_fluctuation_dollar=trades_dict["price_fluctuation_dollar"],
+                close=current_asset[C.CLOSE].rename(name),
                 trades=trades_dict["trades"],
                 stop_length=stop_length
             )
@@ -170,6 +174,7 @@ class SparkEngine(Engine):
             agg_short_price = pd.DataFrame()
             agg_cover_price = pd.DataFrame()
             agg_price_fluctuation_dollar = pd.DataFrame()
+            agg_close = pd.DataFrame()
             agg_trades = pd.DataFrame()
             agg_stop_length = pd.DataFrame()
             agg_custom_stop = pd.DataFrame()
@@ -180,6 +185,7 @@ class SparkEngine(Engine):
                 agg_short_price = _aggregate(agg_short_price, res.short_price)
                 agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
                 agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
+                agg_close = _aggregate(agg_close, res.close)
                 agg_trades = _aggregate(agg_trades, res.trades, ax=0)
                 if not res.stop_length.empty:
                     agg_stop_length = _aggregate(agg_stop_length, res.stop_length)
@@ -192,6 +198,7 @@ class SparkEngine(Engine):
                 "short_price": agg_short_price,
                 "cover_price": agg_cover_price,
                 "price_fluctuation_dollar": agg_price_fluctuation_dollar,
+                "close": agg_close,
                 "trades": agg_trades,
                 "stop_length": agg_stop_length,
                 "custom_stop": agg_custom_stop

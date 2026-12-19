@@ -119,7 +119,7 @@ class Backtest():
             # to avoid nan in the beg
             self.agg_trades.price_fluctuation_dollar.iloc[0] = 0
 
-            self.portfolio = Portfolio(self.agg_trades.price_fluctuation_dollar, self.idx, self.keys)
+            self.portfolio = Portfolio(results["close"], self.idx, self.keys)
             self.portfolio.run_portfolio(self.agg_trans_prices, self.agg_custom_stop)
 
             self.trade_list = build_trade_list(

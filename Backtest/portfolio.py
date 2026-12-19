@@ -8,9 +8,15 @@ logger = logging.getLogger(__name__)
 
 class Portfolio:
     """
-    Initial settings and what to calculate
+    Simulates the portfolio bar by bar.
+
+    - value:         cash plus open positions at the bar's close
+    - avail_amount:  cash not tied up in positions. An entry, long or short, sets aside its
+                     entry value; the exit returns that value plus the trade's profit.
+                     Short sale proceeds are never counted as available.
+    - weights:       shares held (time x assets), negative for shorts
     """
-    def __init__(self, price_fluctuation_dollar, idx, keys):
+    def __init__(self, close, idx, keys):
         self.weights = np.zeros((len(idx), len(keys)))
         self.value = np.array([0]*len(idx), dtype=float)
         self.value[0] = Settings.start_amount
@@ -22,43 +28,29 @@ class Portfolio:
         self.cap_used = pd.DataFrame()
         self.equity_curve = pd.DataFrame()
         self.start_amount = Settings.start_amount
-        self.price_fluctuation_dollar = price_fluctuation_dollar
+        # bars an asset has no data for are valued at its last known close
+        self.close = close.ffill().fillna(0)
+        self.entry_price = np.zeros(len(keys))
         self.idx = idx
         self.keys = keys
-        self.in_trade_price_fluc = np.zeros((len(self.idx), len(self.keys))) # float by default
 
     def run_portfolio(self, agg_trans_prices, agg_custom_stop):
         try:
-            # allocate weights
-            for current_bar in self.idx:
-                # self.log.info(f"Processing {current_bar} - {self.idx.get_loc(current_bar)+1}/{len(self.idx)}")
-                prev_bar = self.idx.get_loc(current_bar) - 1
-                current_bar_int = prev_bar + 1
+            close = self.close.values
+            for current_bar_int, current_bar in enumerate(self.idx):
+                # self.log.info(f"Processing {current_bar} - {current_bar_int+1}/{len(self.idx)}")
+                if current_bar_int > 0:
+                    prev_bar = current_bar_int - 1
+                    # value is still the previous close here: that is what new positions are sized from
+                    for rolled in (self.avail_amount, self.value, self.weights):
+                        _roll_prev_value_np(rolled, current_bar_int, prev_bar)
 
-                # not -1 cuz it will replace last value
-                if prev_bar != -1:
-                    # update avail amount (roll)
-                    _roll_prev_value_np(self.avail_amount, current_bar_int, prev_bar)
-
-                    # update port value (roll)
-                    _roll_prev_value_np(self.value, current_bar_int, prev_bar)
-
-                    # update weight anyway cuz if buy, the wont roll for other stocks (roll)
-                    _roll_prev_value_np(self.weights, current_bar_int, prev_bar)
-
-                # if there was an entry on that date
-                # allocate weight
-                # update avail amount (subtract)
                 self._execute_trades(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop)
 
-                # POST STEPS
-                # record unrealized gains/losses
-                self.in_trade_price_fluc[current_bar_int] = (self.price_fluctuation_dollar.iloc[
-                    current_bar_int] * self.weights[current_bar_int]).values
-
-                # update avail amount for bar's gain/loss            
-                self._update_for_fluct_np(self.avail_amount, self.in_trade_price_fluc, current_bar, prev_bar, current_bar_int, agg_trans_prices)
-                self._update_for_fluct_np(self.value, self.in_trade_price_fluc, current_bar, prev_bar, current_bar_int, agg_trans_prices)
+                self.value[current_bar_int] = (
+                    self.avail_amount[current_bar_int]
+                    + self._position_value(self.weights[current_bar_int], close[current_bar_int], self.entry_price)
+                )
 
             self._generate_equity_curve()
         except Exception as e:
@@ -68,63 +60,46 @@ class Portfolio:
     def _execute_trades(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop):
         try:
             logger.debug(f"Executing trades for {current_bar}")
-            if (current_bar in agg_trans_prices.buy_price.index):
-                self._execute_buy(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop)
-
+            # exits go first: on a reversal the old position has to be closed before the new one opens
             if (current_bar in agg_trans_prices.sell_price.index):
-                self._execute_sell(current_bar, current_bar_int, agg_trans_prices)
-
-            if (current_bar in agg_trans_prices.short_price.index):
-                self._execute_short(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop)
+                self._close_positions(current_bar, current_bar_int, agg_trans_prices.sell_price)
 
             if (current_bar in agg_trans_prices.cover_price.index):
-                self._execute_cover(current_bar, current_bar_int, agg_trans_prices)
+                self._close_positions(current_bar, current_bar_int, agg_trans_prices.cover_price)
+
+            if (current_bar in agg_trans_prices.buy_price.index):
+                self._open_positions(current_bar, current_bar_int, agg_trans_prices.buy_price, agg_custom_stop, side=1)
+
+            if (current_bar in agg_trans_prices.short_price.index):
+                self._open_positions(current_bar, current_bar_int, agg_trans_prices.short_price, agg_custom_stop, side=-1)
         except Exception as e:
             logger.exception(f"Error in _execute_trades for {current_bar}: {e}")
             raise
 
-    def _execute_buy(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop):
+    @staticmethod
+    def _position_value(shares, price, entry_price):
+        """
+        What positions are worth at price. A long is worth shares * price. A short is worth
+        the entry value set aside for it plus its profit (shares are negative).
+        """
+        return np.where(shares < 0, shares * (price - 2 * entry_price), shares * price).sum()
+
+    def _open_positions(self, current_bar, current_bar_int, trans_prices, agg_custom_stop, side):
+        """side is 1 for long, -1 for short."""
         to_invest = self.value[current_bar_int]
+        shares, affected_assets = self._position_sizer(to_invest, trans_prices, current_bar, agg_custom_stop)
+        price = trans_prices.loc[current_bar, affected_assets].values
 
-        rounded_weights, affected_assets = self._position_sizer(to_invest, agg_trans_prices.buy_price, current_bar, agg_custom_stop)
+        self.weights[current_bar_int][affected_assets] = side * shares
+        self.entry_price[affected_assets] = price
+        self.avail_amount[current_bar_int] -= (abs(self.weights[current_bar_int][affected_assets]) * price).sum()
 
-        self.weights[current_bar_int][affected_assets] = rounded_weights
+    def _close_positions(self, current_bar, current_bar_int, trans_prices):
+        affected_assets = _find_affected_assets(trans_prices, current_bar)
+        price = trans_prices.loc[current_bar, affected_assets].values
 
-        # find actualy amount invested
-        actually_invested = self.weights[current_bar_int][affected_assets] * agg_trans_prices.buy_price.loc[
-                current_bar, affected_assets]
-
-        self.avail_amount[current_bar_int] -= actually_invested.sum()
-
-    def _execute_sell(self, current_bar, current_bar_int, agg_trans_prices):
-        affected_assets = _find_affected_assets(agg_trans_prices.sell_price, current_bar)
-        self.avail_amount[current_bar_int] += (self.weights[current_bar_int][
-            affected_assets] * agg_trans_prices.sell_price.loc[
-                current_bar, affected_assets]).sum()
-
-        # set weight to 0
-        self.weights[current_bar_int][affected_assets] = 0
-
-    def _execute_short(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop):
-        to_invest = self.value[current_bar_int]
-        
-        rounded_weights, affected_assets = self._position_sizer(to_invest, agg_trans_prices.short_price, current_bar, agg_custom_stop)
-
-        self.weights[current_bar_int][affected_assets] = -rounded_weights
-
-        # find actualy amount invested
-        actually_invested = self.weights[current_bar_int][affected_assets] * agg_trans_prices.short_price.loc[
-                current_bar, affected_assets]
-
-        self.avail_amount[current_bar_int] += actually_invested.sum()
-
-    def _execute_cover(self, current_bar, current_bar_int, agg_trans_prices):
-        affected_assets = _find_affected_assets(agg_trans_prices.cover_price, current_bar)
-        self.avail_amount[current_bar_int] += (self.weights[current_bar_int][
-            affected_assets] * agg_trans_prices.cover_price.loc[
-                current_bar, affected_assets]).sum()
-
-        # set weight to 0
+        self.avail_amount[current_bar_int] += self._position_value(
+            self.weights[current_bar_int][affected_assets], price, self.entry_price[affected_assets])
         self.weights[current_bar_int][affected_assets] = 0
 
     def _position_sizer(self, port_value, trans_prices, current_bar, agg_custom_stop):
@@ -167,42 +142,6 @@ class Portfolio:
                     10**Settings.round_to_decimals)
             return rounded_weights, affected_assets
 
-    def _update_for_fluct_np(self, df, in_trade_adjust, current_bar, prev_bar, current_bar_int, agg_trans_prices):
-        df[current_bar_int] += np.nansum(in_trade_adjust[current_bar_int])
-
-        if current_bar in agg_trans_prices.buy_price.index:
-            if Settings.buy_on.capitalize()=="Close":            
-                affected_assets = _find_affected_assets(agg_trans_prices.buy_price, current_bar)
-                df[current_bar_int] -= np.nansum(in_trade_adjust[current_bar_int, affected_assets])
-
-        if current_bar in agg_trans_prices.short_price.index:
-            if Settings.short_on.capitalize()=="Close":
-                affected_assets = _find_affected_assets(agg_trans_prices.short_price, current_bar)
-                df[current_bar_int] -= np.nansum(in_trade_adjust[current_bar_int][affected_assets])
-
-        if current_bar in agg_trans_prices.sell_price.index:
-            if Settings.sell_on.capitalize()=="Close":
-                affected_assets = _find_affected_assets(agg_trans_prices.sell_price, current_bar)
-                daily_adj = (self.weights[prev_bar][affected_assets] * 
-                                self.price_fluctuation_dollar.iloc[current_bar_int][affected_assets]).sum()
-                df[current_bar_int] += daily_adj
-
-        if current_bar in agg_trans_prices.cover_price.index:            
-            if Settings.cover_on.capitalize()=="Close": 
-                affected_assets = _find_affected_assets(agg_trans_prices.cover_price, current_bar)
-                daily_adj = (self.weights[prev_bar][affected_assets] * 
-                                self.price_fluctuation_dollar.iloc[current_bar_int][affected_assets]).sum()
-                df[current_bar_int] += daily_adj
-
     def _generate_equity_curve(self):
-        try:
-            logger.info("Generating equity curve")
-            self.price_fluctuation_dollar.fillna(0, inplace=True)
-            self.profit_daily_fluc_per_asset = self.weights * self.price_fluctuation_dollar
-            self.equity_curve = self.profit_daily_fluc_per_asset.sum(1)
-            self.equity_curve.iloc[0] = Settings.start_amount
-            self.equity_curve = self.equity_curve.cumsum()
-            self.equity_curve.name = "Equity"
-        except Exception as e:
-            logger.exception(f"Error in _generate_equity_curve: {e}")
-            raise
+        logger.info("Generating equity curve")
+        self.equity_curve = pd.Series(self.value, index=self.close.index, name="Equity")
