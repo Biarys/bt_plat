@@ -129,8 +129,8 @@ def generate_trades(rep, all_merged, trans_prices_dict):
     short = short.join(cover, how="outer", lsuffix="_entry", rsuffix="_exit")
 
     trades = pd.concat([long, short])
-    trades[C.DATE_EXIT] = trades[C.DATE_EXIT].astype(str)
-    trades[C.DATE_EXIT] = trades[C.DATE_EXIT].fillna("Open")
+    still_open = trades[C.DATE_EXIT].isna()
+    trades[C.DATE_EXIT] = trades[C.DATE_EXIT].astype(str).mask(still_open, "Open")
 
     # hardcoded Close cuz if still in trade, needs latest quote
     trades[rep.name + "_exit"] = trades[rep.name + "_exit"].fillna(rep.data.iloc[-1][C.CLOSE])

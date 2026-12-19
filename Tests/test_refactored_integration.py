@@ -15,10 +15,10 @@ def compdf(x,y):
     if not x.eq(y).all().all(): # compares each element, column, df
         try:
             return ((x.loc[~((x == y).all(axis=1)),
-                        ~((x == y).all(axis=0))][~(x==y)].applymap(str) +
+                        ~((x == y).all(axis=0))][~(x==y)].map(str) +
                     ' -> ' +
                     y.loc[~((x == y).all(axis=1)),
-                        ~((x == y).all(axis=0))][~(x==y)].applymap(str)
+                        ~((x == y).all(axis=0))][~(x==y)].map(str)
                 ).replace('nan -> nan', ' ', regex=True))
         except:
             return pd.concat([x, y]).loc[x.index.symmetric_difference(y.index)]

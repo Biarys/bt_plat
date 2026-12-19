@@ -11,7 +11,7 @@ price history, not an event loop.
 
 ## Commands
 
-Dependencies (pinned, old - see Gotchas):
+Dependencies (pinned, need Python 3.12+):
 
 ```bash
 pip install -r requirements.txt
@@ -137,9 +137,8 @@ to IB contract fields.
 - **Column-order assert**: `_run_portfolio` asserts reader keys match `buy_price` columns.
   A strategy that never buys leaves that frame empty and trips the assert (flagged as a TODO
   in the code).
-- **Old pinned deps**: pandas 0.25.1 / numpy 1.18.1. The code uses APIs removed in modern
-  versions (`np.Inf` in [Backtest/utils.py](Backtest/utils.py), `DataFrame.append` in
-  `auto_trading`, `applymap` in the tests). Keep the pins in mind before "modernizing" a call.
+- **Python 3.12+** is required by the pinned pandas 3.1.2 / numpy 2.5.5. Flask is still on 1.1.2,
+  which fails to import with current Jinja2.
 - Tests validate against Excel baselines under `Tests/{Long,Short,Both}` exported from
   AmiBroker-style results; `Tests/Unused` holds retired baselines. Any change to signal timing,
   fill price, or position sizing will show up as a full-trade-list diff printed by `compdf`.

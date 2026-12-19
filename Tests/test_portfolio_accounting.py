@@ -74,6 +74,13 @@ class ConflictingEntries(bt.Backtest):
         cond.cover = cond.sell.copy()
 
 
+class CustomSize(Reversal):
+    """Puts 5% of equity into each trade."""
+    def __init__(self, name):
+        super().__init__(name)
+        self.custom_stop_size = pd.Series(0.05, index=load_closes(["AAPL"]).index)
+
+
 def data_path(stock=None):
     return os.path.join("stock_data", stock + ".csv") if stock else "stock_data"
 
@@ -201,6 +208,21 @@ class TestReversal(AccountingTestCase):
                                     / trades["Entry_price"].values.astype(float))
                 self.assertTrue((expected > 0).all())
                 np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected)
+
+
+class TestTradeList(AccountingTestCase):
+    def test_trade_still_held_at_the_end_is_marked_open(self):
+        exits = self.run_backtest(LongOnly, "AAPL").trade_list["Date_exit"]
+        self.assertEqual(exits.iloc[-1], "Open")
+        self.assertFalse(exits.iloc[:-1].isin(["Open", "NaT", "nan"]).any())
+
+    def test_custom_position_size(self):
+        result = self.run_backtest(CustomSize, "AAPL", {"position_size_type": "custom"})
+        trades, closes = result.trade_list, load_closes(["AAPL"])
+        equity, _ = rebuild_from_trades(trades, closes, Settings.start_amount)
+        before_entry = closes.index.get_indexer(trades["Date_entry"]) - 1
+        expected = np.floor(equity[before_entry] * 0.05 / trades["Entry_price"].values.astype(float))
+        np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected)
 
 
 class TestOppositeSignalReverses(AccountingTestCase):

@@ -47,6 +47,15 @@ def printall(func):
         return func(*args, **kwargs)
     return inner
 
+def append_rows(df, rows):
+    """concat counts an empty frame's object dtype, which would stop prices being numeric."""
+    return rows if df.empty else pd.concat([df, rows])
+
+def replace_zeros(df):
+    """Replaces 0s with the last value above them. 0s with nothing above them stay."""
+    zeros = df == 0
+    return df.mask(zeros, df.mask(zeros).ffill().fillna(0))
+
 # def logall(logger):
 #     def outer(func):
 #         def inner(*args, **kwargs):
@@ -250,7 +259,7 @@ class _IBWrapper(EWrapper):
         name = contract.symbol+"."+contract.currency
         _row = pd.DataFrame(data=[[orderId, name, order.action, order.totalQuantity, order.orderType]], 
                             columns=["orderId", "symbol_currency", "buy_or_sell", "quantity", "order_type"])
-        self.open_orders = self.open_orders.append(_row)
+        self.open_orders = append_rows(self.open_orders, _row)
         # self.open_orders[orderId] = {"orderId":orderId, "symbol_currency":name, "order_action": order.action, "quantity":order.totalQuantity, "order_type": order.orderType}
 
     def openOrderEnd(self):
@@ -273,8 +282,7 @@ class _IBWrapper(EWrapper):
             _date = pd.to_datetime(bar.date, format="%Y%m%d  %H:%M:%S") # note 2 spaces
             _row = pd.DataFrame(data=[[bar.open, bar.high, bar.low, bar.close, bar.volume]], 
                                 columns=["Open", "High", "Low", "Close", "Volume"], index=[_date])
-            self._data_all = self._data_all.append(_row)
-            self._data_all.replace(to_replace=0, method='ffill', inplace=True) # add backward fill too?
+            self._data_all = replace_zeros(append_rows(self._data_all, _row)) # add backward fill too?
             self._data_all.index.name = "Date"
             self.data[self.data_tracker[reqId]] = self._data_all
 
@@ -288,11 +296,11 @@ class _IBWrapper(EWrapper):
             _row = pd.DataFrame(data=[[bar.open, bar.high, bar.low, bar.close, bar.volume]], 
                                 columns=["Open", "High", "Low", "Close", "Volume"], index=[_date])
 
-            self._data_all = self._data_all.append(_row)
+            self._data_all = append_rows(self._data_all, _row)
             self._data_all.index.name = "Date"
-            self.data[self.data_tracker[reqId]] = self.data[self.data_tracker[reqId]].append(self._data_all)
-            self.data[self.data_tracker[reqId]] = self.data[self.data_tracker[reqId]].replace(to_replace=0, method='ffill') # add backward fill too?
-            if self.data[self.data_tracker[reqId]].eq(0).any(1).any():
+            self.data[self.data_tracker[reqId]] = append_rows(self.data[self.data_tracker[reqId]], self._data_all)
+            self.data[self.data_tracker[reqId]] = replace_zeros(self.data[self.data_tracker[reqId]]) # add backward fill too?
+            if self.data[self.data_tracker[reqId]].eq(0).any(axis=1).any():
                 self.logger.warning(f"0s HAS BEEN FOUND IN THE DATA {reqId}: {_row}")
 
     def historicalDataEnd(self, reqId, start, end):

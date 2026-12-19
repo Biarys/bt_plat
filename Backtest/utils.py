@@ -28,8 +28,8 @@ def _aggregate(agg_df, df, ax=1):
 def _prep_and_agg_custom_stops(agg_df, df, name, ax=1):
     df.name = name
     # replace pos and neg inf that might result if C==L, in which case we dont want to allocate anything
-    df.replace(np.Inf, 0, inplace=True)
-    df.replace(-np.Inf, 0, inplace=True)
+    df.replace(np.inf, 0, inplace=True)
+    df.replace(-np.inf, 0, inplace=True)
     
     df2 = _aggregate(agg_df, df, ax)
     return df2
