@@ -11,7 +11,7 @@ price history, not an event loop.
 
 ## Commands
 
-Dependencies are managed with uv (`pyproject.toml` + `uv.lock`, Python 3.12+, 3.13 by default).
+Dependencies are managed with uv (`pyproject.toml` + `uv.lock`, Python 3.12+, 3.14 by default).
 Add or remove packages with `uv add` / `uv remove`:
 
 ```bash
