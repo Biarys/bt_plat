@@ -74,6 +74,25 @@ class ConflictingEntries(bt.Backtest):
         cond.cover = cond.sell.copy()
 
 
+class BuyAndHold(bt.Backtest):
+    """Bought on the first bar. No sell rule."""
+    def logic(self, data, cond):
+        cond.buy = data["Close"] > 0
+
+
+class ShortAndHold(bt.Backtest):
+    """Shorted on the first bar. No cover rule."""
+    def logic(self, data, cond):
+        cond.short = data["Close"] > 0
+
+
+class UpOrDownBar(bt.Backtest):
+    """Long on up bars, short on down bars, so it can trade on the first bar. No exit rules."""
+    def logic(self, data, cond):
+        cond.buy = data["Close"] > data["Open"]
+        cond.short = data["Close"] < data["Open"]
+
+
 class CustomSize(Reversal):
     """Puts 5% of equity into each trade."""
     def __init__(self, name):
@@ -223,6 +242,57 @@ class TestTradeList(AccountingTestCase):
         before_entry = closes.index.get_indexer(trades["Date_entry"]) - 1
         expected = np.floor(equity[before_entry] * 0.05 / trades["Entry_price"].values.astype(float))
         np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected)
+
+
+class TestFirstBarAndMissingExits(AccountingTestCase):
+    def check_hold(self, strategy, direction, settings, entry_bar, entry_column, cases):
+        for stock in cases:
+            with self.subTest(stock or "portfolio"):
+                result = self.run_backtest(strategy, stock, settings)
+                trades = result.trade_list.set_index("Symbol")
+                stocks = [stock] if stock else STOCKS
+                self.assertEqual(sorted(trades.index), stocks)
+                for name in stocks:
+                    data = pd.read_csv(data_path(name), index_col="Date", parse_dates=True)
+                    trade = trades.loc[name]
+                    self.assertEqual(trade["Direction"], direction)
+                    self.assertEqual(trade["Date_entry"], data.index[entry_bar])
+                    self.assertEqual(trade["Entry_price"], data[entry_column].iloc[entry_bar])
+                    self.assertEqual(trade["Date_exit"], "Open")
+                    self.assertEqual(trade["Exit_price"], data["Close"].iloc[-1])
+                    self.assertGreater(trade["Weight"], 0)
+                equity, _ = rebuild_from_trades(
+                    result.trade_list, load_closes(stocks), Settings.start_amount)
+                np.testing.assert_allclose(result.portfolio.equity_curve, equity, rtol=0, atol=1e-4)
+
+    def test_buy_and_hold_close_fills(self):
+        self.check_hold(BuyAndHold, "Long", CLOSE_FILLS, 0, "Close", STOCKS + [None])
+
+    def test_buy_and_hold_next_open_fills(self):
+        self.check_hold(BuyAndHold, "Long", NEXT_OPEN_FILLS, 1, "Open", STOCKS + [None])
+
+    def test_short_and_hold_close_fills(self):
+        # single stocks only: holding all six shorts loses more than the whole account, and
+        # sizing from negative equity is a separate, open problem
+        self.check_hold(ShortAndHold, "Short", CLOSE_FILLS, 0, "Close", STOCKS)
+
+    def test_rule_true_on_first_bar_trades_on_it(self):
+        first_directions = set()
+        for stock in STOCKS:
+            with self.subTest(stock):
+                data = pd.read_csv(data_path(stock), index_col="Date", parse_dates=True)
+                # the direction changes whenever a bar goes the other way; flat bars change nothing
+                move = np.sign(data["Close"] - data["Open"])
+                move = move[move != 0]
+                turns = move[move != move.shift(1)]
+                trades = self.run_backtest(UpOrDownBar, stock).trade_list.sort_values("Date_entry")
+                self.assertEqual(trades["Date_entry"].tolist(), turns.index.tolist())
+                self.assertEqual(trades["Direction"].tolist(),
+                                 turns.map({1: "Long", -1: "Short"}).tolist())
+                if turns.index[0] == data.index[0]:
+                    first_directions.add(trades["Direction"].iloc[0])
+        # make sure the data really has both an up and a down first bar
+        self.assertEqual(first_directions, {"Long", "Short"})
 
 
 class TestOppositeSignalReverses(AccountingTestCase):

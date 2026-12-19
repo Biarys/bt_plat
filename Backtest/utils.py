@@ -15,9 +15,8 @@ def _remove_dups(data):
     return data
 
 def _find_signals(df):
-    # replacing df[0] with False
-    # return df.
-    return df.where(df != df.shift(1).fillna(df.iloc[0]))
+    """Keeps only the bars where the condition changes. It counts as False before the first bar."""
+    return df.where(df != df.shift(1, fill_value=False))
 
 def _find_affected_assets(df, current_bar):
     return df.loc[current_bar].notna().values

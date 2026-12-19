@@ -288,13 +288,12 @@ class Cond:
         self.stops.append((buy_or_short, level, trail))
 
     def _combine(self):
-        if not self.buy.empty:
-            self.all_[self.buy.name] = self.buy
-            self.all_[self.sell.name] = self.sell
-        if not self.short.empty:
-            self.all_[self.short.name] = self.short
-            self.all_[self.cover.name] = self.cover
+        conds = [self.buy, self.sell, self.short, self.cover]
+        for df in conds:
+            if not df.empty:
+                self.all_[df.name] = df
 
-        for df in [self.buy, self.sell, self.short, self.cover]:
+        # conditions the strategy didn't set never happen
+        for df in conds:
             if df.name not in self.all_.columns:
                 self.all_[df.name] = False
