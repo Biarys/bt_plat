@@ -34,18 +34,18 @@ class Portfolio:
         self.idx = idx
         self.keys = keys
 
-    def run_portfolio(self, agg_trans_prices, agg_custom_stop):
+    def run_portfolio(self, agg_trans_prices, agg_custom_stop, entry_rank):
         try:
             close = self.close.values
             for current_bar_int, current_bar in enumerate(self.idx):
                 # self.log.info(f"Processing {current_bar} - {current_bar_int+1}/{len(self.idx)}")
                 if current_bar_int > 0:
                     prev_bar = current_bar_int - 1
-                    # value is still the previous close here: that is what new positions are sized from
+                    # value is still the previous close here, new positions are sized from it
                     for rolled in (self.avail_amount, self.value, self.weights):
                         _roll_prev_value_np(rolled, current_bar_int, prev_bar)
 
-                self._execute_trades(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop)
+                self._execute_trades(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank)
 
                 self.value[current_bar_int] = (
                     self.avail_amount[current_bar_int]
@@ -57,7 +57,7 @@ class Portfolio:
             logger.exception(f"Error in run_portfolio: {e}")
             raise
 
-    def _execute_trades(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop):
+    def _execute_trades(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank):
         try:
             logger.debug(f"Executing trades for {current_bar}")
             # exits go first: on a reversal the old position has to be closed before the new one opens
@@ -67,11 +67,8 @@ class Portfolio:
             if (current_bar in agg_trans_prices.cover_price.index):
                 self._close_positions(current_bar, current_bar_int, agg_trans_prices.cover_price)
 
-            if (current_bar in agg_trans_prices.buy_price.index):
-                self._open_positions(current_bar, current_bar_int, agg_trans_prices.buy_price, agg_custom_stop, side=1)
-
-            if (current_bar in agg_trans_prices.short_price.index):
-                self._open_positions(current_bar, current_bar_int, agg_trans_prices.short_price, agg_custom_stop, side=-1)
+            if (current_bar in entry_rank.index):
+                self._open_positions(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank)
         except Exception as e:
             logger.exception(f"Error in _execute_trades for {current_bar}: {e}")
             raise
@@ -84,19 +81,62 @@ class Portfolio:
         """
         return np.where(shares < 0, shares * (price - 2 * entry_price), shares * price).sum()
 
-    def _open_positions(self, current_bar, current_bar_int, trans_prices, agg_custom_stop, side):
-        """side is 1 for long, -1 for short."""
+    def _open_positions(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank):
+        """
+        Opens this bar's longs and shorts, highest rank first. An entry that costs more than the
+        amount left is sized again from the equity left after today's exits, and skipped if it
+        still doesn't fit. A later one can still open if it fits.
+        """
+        # entries are sized from the previous close's equity. Today's exits may have left less
+        prev_close = self.close.values[max(current_bar_int - 1, 0)]
+        after_exits = self.avail_amount[current_bar_int] + self._position_value(
+            self.weights[current_bar_int], prev_close, self.entry_price)
         to_invest = self.value[current_bar_int]
+        reduced = min(to_invest, after_exits)
         # nothing left to invest. Sizing from negative equity would also flip the direction
-        if to_invest <= 0:
+        if reduced <= 0:
             return
 
-        shares, affected_assets = self._position_sizer(to_invest, trans_prices, current_bar, agg_custom_stop)
-        price = trans_prices.loc[current_bar, affected_assets].values
+        ranks = entry_rank.loc[current_bar].values
+        entries = []
+        # side is 1 for long, -1 for short
+        for side, trans_prices in ((1, agg_trans_prices.buy_price), (-1, agg_trans_prices.short_price)):
+            if current_bar not in trans_prices.index:
+                continue
+            shares, affected_assets = self._position_sizer(to_invest, trans_prices, current_bar, agg_custom_stop)
+            price = trans_prices.loc[current_bar, affected_assets].values
+            fallback, _ = self._position_sizer(reduced, trans_prices, current_bar, agg_custom_stop)
+            # a fixed share size is one number for all assets
+            shares, fallback = np.broadcast_to(shares, price.shape), np.broadcast_to(fallback, price.shape)
+            entries += zip(np.flatnonzero(affected_assets), [side] * len(price), shares, fallback, price)
 
-        self.weights[current_bar_int][affected_assets] = side * shares
-        self.entry_price[affected_assets] = price
-        self.avail_amount[current_bar_int] -= (abs(self.weights[current_bar_int][affected_assets]) * price).sum()
+        # missing ranks go last, ties go by asset name
+        entries.sort(key=lambda e: (np.isnan(ranks[e[0]]), -np.nan_to_num(ranks[e[0]]), self.keys[e[0]]))
+
+        avail_amount = self.avail_amount[current_bar_int] - self._open_short_losses(current_bar_int)
+        for asset, side, shares, fallback, price in entries:
+            # a 100% reversal that lost money today can't afford yesterday's size
+            if shares * price > avail_amount:
+                shares = fallback
+            cost = shares * price
+            if cost > avail_amount:
+                continue
+            self.weights[current_bar_int][asset] = side * shares
+            self.entry_price[asset] = price
+            avail_amount -= cost
+            self.avail_amount[current_bar_int] -= cost
+
+    def _open_short_losses(self, current_bar_int):
+        """
+        Losses on open shorts at the previous close, which is also what entries are sized from.
+        Buying the shares back costs that much more than was set aside, so it can't be spent.
+        Longs are paid in full at entry, so their losses never need more cash.
+        """
+        if current_bar_int == 0:
+            return 0
+        shares = self.weights[current_bar_int]
+        profit = shares * (self.close.values[current_bar_int - 1] - self.entry_price)
+        return -profit[(shares < 0) & (profit < 0)].sum()
 
     def _close_positions(self, current_bar, current_bar_int, trans_prices):
         affected_assets = _find_affected_assets(trans_prices, current_bar)

@@ -3,7 +3,7 @@ import logging
 import pandas as pd
 
 from Backtest.settings import Settings
-from Backtest.processing import Repeater, Cond, SingleAssetResult, generate_trade_signals, match_trans_prices, generate_trades
+from Backtest.processing import Repeater, Cond, SingleAssetResult, generate_trade_signals, match_trans_prices, match_entry_ranks, generate_trades
 from Backtest.utils import _aggregate, _find_df, _prep_and_agg_custom_stops
 from Backtest import constants as C
 
@@ -47,6 +47,7 @@ class PandasEngine(Engine):
             agg_trades = pd.DataFrame()
             agg_stop_length = pd.DataFrame()
             agg_custom_stop = pd.DataFrame()
+            agg_entry_rank = pd.DataFrame()
 
             for res in results:
                 agg_buy_price = _aggregate(agg_buy_price, res.buy_price)
@@ -55,6 +56,7 @@ class PandasEngine(Engine):
                 agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
                 agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
                 agg_close = _aggregate(agg_close, res.close)
+                agg_entry_rank = _aggregate(agg_entry_rank, res.entry_rank)
                 agg_trades = _aggregate(agg_trades, res.trades, ax=0)
                 if not res.stop_length.empty:
                     agg_stop_length = _aggregate(agg_stop_length, res.stop_length)
@@ -70,7 +72,8 @@ class PandasEngine(Engine):
                 "close": agg_close,
                 "trades": agg_trades,
                 "stop_length": agg_stop_length,
-                "custom_stop": agg_custom_stop
+                "custom_stop": agg_custom_stop,
+                "entry_rank": agg_entry_rank
             }
         except Exception as e:
             logger.exception(f"Error in PandasEngine run: {e}")
@@ -114,7 +117,8 @@ class PandasEngine(Engine):
                 price_fluctuation_dollar=trades_dict["price_fluctuation_dollar"],
                 close=current_asset[C.CLOSE].rename(name),
                 trades=trades_dict["trades"],
-                stop_length=stop_length
+                stop_length=stop_length,
+                entry_rank=match_entry_ranks(rep, local_cond.rank, trans_prices_dict)
             )
 
             if Settings.position_size_type == "custom":
@@ -184,6 +188,7 @@ class SparkEngine(Engine):
             agg_trades = pd.DataFrame()
             agg_stop_length = pd.DataFrame()
             agg_custom_stop = pd.DataFrame()
+            agg_entry_rank = pd.DataFrame()
 
             for res in results:
                 agg_buy_price = _aggregate(agg_buy_price, res.buy_price)
@@ -192,6 +197,7 @@ class SparkEngine(Engine):
                 agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
                 agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
                 agg_close = _aggregate(agg_close, res.close)
+                agg_entry_rank = _aggregate(agg_entry_rank, res.entry_rank)
                 agg_trades = _aggregate(agg_trades, res.trades, ax=0)
                 if not res.stop_length.empty:
                     agg_stop_length = _aggregate(agg_stop_length, res.stop_length)
@@ -207,7 +213,8 @@ class SparkEngine(Engine):
                 "close": agg_close,
                 "trades": agg_trades,
                 "stop_length": agg_stop_length,
-                "custom_stop": agg_custom_stop
+                "custom_stop": agg_custom_stop,
+                "entry_rank": agg_entry_rank
             }
             
         except Exception as e:

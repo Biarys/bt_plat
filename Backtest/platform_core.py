@@ -120,7 +120,7 @@ class Backtest():
             self.agg_trades.price_fluctuation_dollar.iloc[0] = 0
 
             self.portfolio = Portfolio(results["close"], self.idx, self.keys)
-            self.portfolio.run_portfolio(self.agg_trans_prices, self.agg_custom_stop)
+            self.portfolio.run_portfolio(self.agg_trans_prices, self.agg_custom_stop, results["entry_rank"])
 
             self.trade_list = build_trade_list(
                 self.agg_trades.trades,

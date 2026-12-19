@@ -5,12 +5,9 @@ earlier items unblock or de-risk later ones.
 
 ## Tier 0 - correctness bugs (fix before anything else)
 
-- [ ] **No cash constraint on position sizing.** `Portfolio._open_positions`
-      ([Backtest/portfolio.py](Backtest/portfolio.py#L87)) sizes every entry off `self.value`
-      and never checks `avail_amount`. `avail_amount` is currently write-only - decremented
-      and incremented but never read - so simultaneous signals can invest well over 100% of
-      capital with no error. Needs both a cash check and a priority rule for which signals get
-      funded when capital is scarce.
+- [x] **No cash constraint on position sizing.** Entries could invest well over 100% of capital.
+      Fixed in `Portfolio._open_positions`: an entry has to fit in `avail_amount` minus losses on
+      open shorts, or it is skipped. `cond.rank` decides who goes first when cash is short.
 - [x] **Spark workers silently diverge from `Settings`.** `Settings` is imported at module
       scope and read live inside `generate_trade_signals` / `match_trans_prices`
       ([Backtest/processing.py](Backtest/processing.py#L5)), which run on Spark workers.
@@ -31,7 +28,7 @@ earlier items unblock or de-risk later ones.
 - [ ] **Stops fill at the close, not at the stop price.** A stopped trade exits at
       `sell_on`/`cover_on`, so its loss can be bigger or smaller than the stop distance.
 - [ ] **No forced close when the account runs out.** No new positions open at zero equity or
-      below, but open ones stay open and can keep losing. Decide together with the cash limit.
+      below, but open ones stay open and can keep losing.
 
 ## Tier 1 - structural refactors
 
@@ -75,16 +72,19 @@ earlier items unblock or de-risk later ones.
       rate, profit factor, MAE/MFE, monthly returns table, benchmark comparison. Biggest
       functional gap - `database_stuff.py` has the schema commented out already.
 - [ ] **Cost model**: per-share/bps commission, spread, short borrow, interest on idle cash.
-- [ ] **Universe selection / ranking**, built on a resurrected `preprocessing()` hook plus the
-      Tier 0 capital-scarcity priority rule.
+- [ ] **Margin**: every long is paid in full today. With borrowed money, losses on open longs
+      also have to reduce what can be spent, next to `Portfolio._open_short_losses`. Belongs with
+      the forced close in Tier 0.
+- [ ] **Universe selection / ranking**, built on a resurrected `preprocessing()` hook.
+      Ranking entries when cash is short is done (`cond.rank`).
 - [ ] **Optimizer** (grid search first, then random, then walk-forward) - depends on the
       per-run config object above.
 - [ ] **Persistence layer**: wire `database_stuff.py` into the actual pipeline; run registry
       keyed by strategy + config hash.
-- [ ] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
+- [x] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
       tested on the real data in `stock_data`, next to the Excel baselines
-      (`Tests/{Long,Short,Both}`). Still missing: a check that cash never goes negative, which
-      needs the Tier 0 cash limit first. Fees and the cash limit will change the baselines.
+      (`Tests/{Long,Short,Both}`). So are the cash limit and ranking, including that cash never
+      goes negative without shorts. Fees will change the baselines.
 
 ## Charting feature
 

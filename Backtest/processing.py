@@ -158,6 +158,25 @@ class AggTransPrice:
     short_price: pd.DataFrame = field(default_factory=pd.DataFrame)
     cover_price: pd.DataFrame = field(default_factory=pd.DataFrame)
 
+def match_entry_ranks(rep, rank, trans_prices_dict):
+    """
+    Looks up the rank of each entry for current asset
+
+    Inputs:
+        - rep: Repeater holding asset data
+        - rank: Series set by the strategy, empty if it has no ranking
+        - trans_prices_dict: dictionary of transaction prices
+    Output:
+        Returns a Series with the rank on the bar that gave the signal, indexed by entry bar
+    """
+    # the fill bar can be later than the signal, and its rank isn't known yet at the fill
+    rank = rank.reindex(rep.data.index).astype(float)
+    ranks = pd.concat([
+        rank.shift(Settings.buy_delay)[trans_prices_dict["buy_price"].index],
+        rank.shift(Settings.short_delay)[trans_prices_dict["short_price"].index],
+    ])
+    return ranks.sort_index().rename(rep.name)
+
 def generate_trades(rep, all_merged, trans_prices_dict):
     """
     Generates DataFrame with trade entries, exits, and transaction prices
@@ -235,6 +254,7 @@ class SingleAssetResult:
     trades: pd.DataFrame = field(default_factory=pd.DataFrame)
     custom_stop: pd.DataFrame = field(default_factory=pd.DataFrame)
     stop_length: pd.DataFrame = field(default_factory=pd.DataFrame)
+    entry_rank: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 @dataclass
 class Repeater:
@@ -248,12 +268,20 @@ class Repeater:
 
 @dataclass
 class Cond:
+    """
+    Conditions set by a strategy for one asset.
+
+    rank decides which entries get cash first when several assets enter on one bar: the highest
+    goes first, missing values go last, ties go by asset name. It applies to longs and shorts
+    together, so a rule for shorts may need the opposite sign.
+    """
     buy: pd.DataFrame = field(default_factory=pd.DataFrame)
     sell: pd.DataFrame = field(default_factory=pd.DataFrame)
     short: pd.DataFrame = field(default_factory=pd.DataFrame)
     cover: pd.DataFrame = field(default_factory=pd.DataFrame)
     all_: pd.DataFrame = field(default_factory=pd.DataFrame)
     stops: list = field(default_factory=list)
+    rank: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
 
     def apply_stop(self, buy_or_short, current_asset, stop_length, trail=False):
         """

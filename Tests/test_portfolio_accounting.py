@@ -137,6 +137,64 @@ def rebuild_from_trades(trades, closes, start_amount):
     return equity, cash
 
 
+def equity_before_entries(trades, closes, start_amount):
+    """
+    Two arrays in trade list order: equity at the close before each entry, and what that entry
+    bar's exits left of it if they lost money since then.
+    """
+    equity, _ = rebuild_from_trades(trades, closes, start_amount)
+    exits = pd.to_datetime(trades["Date_exit"], errors="coerce")
+    result = []
+    for date in trades["Date_entry"]:
+        bar = closes.index.get_loc(date)
+        if bar == 0:
+            result.append((start_amount, start_amount))
+            continue
+        since_close = 0
+        for _, trade in trades[exits == date].iterrows():
+            sign = 1 if trade["Direction"] == "Long" else -1
+            move = trade["Exit_price"] - closes[trade["Symbol"]].iloc[bar - 1]
+            since_close += sign * trade["Weight"] * move
+        result.append((equity[bar - 1], equity[bar - 1] + min(since_close, 0)))
+    return np.array(result, dtype=float).T
+
+
+def expected_weights(trades, closes, start_amount, wanted, ranks=None):
+    """
+    Size of every trade, in trade list order. wanted(equity, price) is the size before the cash
+    limit. ranks holds one Series per stock, by entry date; without it entries go alphabetically.
+    An entry has to fit in the cash left after open short losses. If it doesn't, it is sized from
+    the equity left by that bar's exits, and skipped if that doesn't fit either.
+    """
+    _, cash = rebuild_from_trades(trades, closes, start_amount)
+    before, after_exits = [pd.Series(e, index=trades.index)
+                           for e in equity_before_entries(trades, closes, start_amount)]
+    exits = pd.to_datetime(trades["Date_exit"], errors="coerce").fillna(pd.Timestamp.max)
+    shorts = trades[(trades["Direction"] == "Short") & (trades["Weight"] > 0)]
+    result = pd.Series(0.0, index=trades.index)
+    for date, entries in trades.groupby("Date_entry"):
+        bar = closes.index.get_loc(date)
+        # cash left at the end of the bar plus what the entries took
+        left = cash[bar] + (entries["Weight"] * entries["Entry_price"]).sum()
+        held = shorts[(shorts["Date_entry"] < date) & (exits[shorts.index] > date)]
+        for _, short in held.iterrows():
+            rise = closes[short["Symbol"]].iloc[bar - 1] - short["Entry_price"]
+            left -= max(rise, 0) * short["Weight"]
+
+        def order(row):
+            rank = ranks[row["Symbol"]][date] if ranks else np.nan
+            return np.inf if np.isnan(rank) else -rank, row["Symbol"]
+
+        for i, entry in sorted(entries.iterrows(), key=lambda item: order(item[1])):
+            for equity in (before[i], after_exits[i]):
+                size = wanted(equity, entry["Entry_price"]) if equity > 0 else 0
+                if size * entry["Entry_price"] <= left + 1e-7:
+                    result[i] = size
+                    left -= size * entry["Entry_price"]
+                    break
+    return result
+
+
 def expected_unrelated_trades(stock, delay):
     """
     Walks the bars one at a time holding a single position, and returns
@@ -216,6 +274,22 @@ class TestReversal(AccountingTestCase):
                     np.testing.assert_allclose(actual[column].values.astype(float),
                                                expected[column].values.astype(float), atol=0.006)
 
+    def test_reversals_with_all_equity_always_open(self):
+        for settings in (CLOSE_FILLS, NEXT_OPEN_FILLS):
+            for stock in STOCKS:
+                with self.subTest(stock, settings=settings):
+                    trades = self.run_backtest(Reversal, stock, {**settings, "pct_invest": 1}).trade_list
+                    expected = expected_weights(trades, load_closes([stock]), Settings.start_amount,
+                                                lambda equity, price: np.floor(equity / price))
+                    np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected.values)
+                    self.assertTrue((trades["Weight"] > 0).all())
+
+    def test_long_after_a_short_that_lost_money_that_day(self):
+        """Yesterday's equity buys 203 shares, but closing the short leaves cash for 202."""
+        trades = self.run_backtest(Reversal, "AAPL", {"pct_invest": 1}).trade_list
+        trade = trades[trades["Date_entry"] == "2011-06-30"].iloc[0]
+        self.assertEqual((trade["Direction"], trade["Entry_price"], trade["Weight"]), ("Long", 47.95, 202))
+
     def test_every_trade_is_sized_from_previous_close_equity(self):
         for stock in ["AAPL", "DDD"]:
             with self.subTest(stock):
@@ -281,11 +355,12 @@ class TestZeroEquity(AccountingTestCase):
 
         # equity at the close before each entry; a trade on the first bar has the start amount
         before = np.r_[Settings.start_amount, equity][closes.index.get_indexer(trades["Date_entry"])]
-        prices = trades["Entry_price"].values.astype(float)
-        expected = np.where(before > 0, size(before, prices), 0)
+        expected = expected_weights(trades, closes, Settings.start_amount, size)
         np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected)
         # make sure the data really has entries on both sides of zero
         self.assertTrue((before > 0).any() and (before <= 0).any())
+        # and entries with a little equity left, all of it needed to buy back the open shorts
+        self.assertTrue(((before > 0) & (trades["Weight"] == 0)).any())
 
     def test_pct_size(self):
         self.check_no_entries_without_equity(
@@ -313,7 +388,13 @@ class TestFirstBarAndMissingExits(AccountingTestCase):
                     self.assertEqual(trade["Entry_price"], data[entry_column].iloc[entry_bar])
                     self.assertEqual(trade["Date_exit"], "Open")
                     self.assertEqual(trade["Exit_price"], data["Close"].iloc[-1])
-                    self.assertGreater(trade["Weight"], 0)
+                # 10% of equity each. One of the six no longer fits once JPM and T have grown
+                expected = expected_weights(
+                    result.trade_list, load_closes(stocks), Settings.start_amount,
+                    lambda equity, price: np.floor(equity * Settings.pct_invest / price))
+                np.testing.assert_array_equal(
+                    result.trade_list["Weight"].values.astype(float), expected.values)
+                self.assertEqual((expected == 0).sum(), 0 if stock else 1)
                 equity, _ = rebuild_from_trades(
                     result.trade_list, load_closes(stocks), Settings.start_amount)
                 np.testing.assert_allclose(result.portfolio.equity_curve, equity, rtol=0, atol=1e-4)
