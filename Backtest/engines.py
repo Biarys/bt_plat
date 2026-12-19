@@ -152,8 +152,14 @@ class SparkEngine(Engine):
             postprocessing_func = self.bt.postprocessing
             custom_size = self.bt.custom_stop_size
             stop_len = self.bt.stop_length
+            # workers are separate processes that import Settings with its default values
+            settings = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
 
             def map_logic(name):
+                # all of them every time, because a worker can be reused by a later run
+                for key, value in settings.items():
+                    setattr(Settings, key, value)
+
                 # We do the read locally on the worker
                 _current_asset_tuple = data.read_data(name)
                 return PandasEngine._processing(

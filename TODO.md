@@ -11,12 +11,13 @@ earlier items unblock or de-risk later ones.
       and incremented but never read - so simultaneous signals can invest well over 100% of
       capital with no error. Needs both a cash check and a priority rule for which signals get
       funded when capital is scarce.
-- [ ] **Spark workers silently diverge from `Settings`.** `Settings` is imported at module
+- [x] **Spark workers silently diverge from `Settings`.** `Settings` is imported at module
       scope and read live inside `generate_trade_signals` / `match_trans_prices`
       ([Backtest/processing.py](Backtest/processing.py#L5)), which run on Spark workers.
       Workers re-import fresh and get class defaults, not the driver's mutated values (e.g.
       `buy_delay`, `buy_on`). Pandas and Spark engines can produce different results with no
-      warning. Root fix is the `Settings` refactor below.
+      warning. Fixed by sending the current values to the workers in `SparkEngine.run`; the
+      `Settings` refactor below is still open.
 - [ ] **`buy_on`/`sell_on`/etc. + `*_delay` can express look-ahead.** E.g. `buy_on="Open"`
       with `buy_delay=0` fills at the open of the same bar whose close generated the signal.
       Needs one modeled "execution timing" concept instead of two independent knobs.
