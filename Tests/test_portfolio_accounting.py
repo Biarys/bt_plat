@@ -269,6 +269,34 @@ class TestTradeList(AccountingTestCase):
         np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected)
 
 
+class TestZeroEquity(AccountingTestCase):
+    """Shorting all six stocks and holding loses more than the whole account."""
+
+    def check_no_entries_without_equity(self, settings, size):
+        result = self.run_backtest(ShortAndHold, settings=settings)
+        trades, closes = result.trade_list, load_closes(STOCKS)
+        equity, cash = rebuild_from_trades(trades, closes, Settings.start_amount)
+        np.testing.assert_allclose(result.portfolio.value, equity, rtol=0, atol=1e-4)
+        np.testing.assert_allclose(result.portfolio.avail_amount, cash, rtol=0, atol=1e-4)
+
+        # equity at the close before each entry; a trade on the first bar has the start amount
+        before = np.r_[Settings.start_amount, equity][closes.index.get_indexer(trades["Date_entry"])]
+        prices = trades["Entry_price"].values.astype(float)
+        expected = np.where(before > 0, size(before, prices), 0)
+        np.testing.assert_array_equal(trades["Weight"].values.astype(float), expected)
+        # make sure the data really has entries on both sides of zero
+        self.assertTrue((before > 0).any() and (before <= 0).any())
+
+    def test_pct_size(self):
+        self.check_no_entries_without_equity(
+            {}, lambda equity, price: np.floor(equity * Settings.pct_invest / price))
+
+    def test_fixed_share_size(self):
+        self.check_no_entries_without_equity(
+            {"position_size_type": "share", "position_size_value": 200},
+            lambda equity, price: 200)
+
+
 class TestFirstBarAndMissingExits(AccountingTestCase):
     def check_hold(self, strategy, direction, settings, entry_bar, entry_column, cases):
         for stock in cases:
@@ -297,8 +325,7 @@ class TestFirstBarAndMissingExits(AccountingTestCase):
         self.check_hold(BuyAndHold, "Long", NEXT_OPEN_FILLS, 1, "Open", STOCKS + [None])
 
     def test_short_and_hold_close_fills(self):
-        # single stocks only: holding all six shorts loses more than the whole account, and
-        # sizing from negative equity is a separate, open problem
+        # single stocks only: holding all six shorts loses the whole account, so some never open
         self.check_hold(ShortAndHold, "Short", CLOSE_FILLS, 0, "Close", STOCKS)
 
     def test_rule_true_on_first_bar_trades_on_it(self):

@@ -87,6 +87,10 @@ class Portfolio:
     def _open_positions(self, current_bar, current_bar_int, trans_prices, agg_custom_stop, side):
         """side is 1 for long, -1 for short."""
         to_invest = self.value[current_bar_int]
+        # nothing left to invest. Sizing from negative equity would also flip the direction
+        if to_invest <= 0:
+            return
+
         shares, affected_assets = self._position_sizer(to_invest, trans_prices, current_bar, agg_custom_stop)
         price = trans_prices.loc[current_bar, affected_assets].values
 
