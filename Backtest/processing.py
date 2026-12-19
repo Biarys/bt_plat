@@ -22,6 +22,61 @@ def _merge_signals(cond, out, rep, col_name):
 
     return df
 
+def _add_stop_exits(rep, buy, sell, short, cover):
+    """
+    Adds exits caused by stops to the sell and cover signals.
+
+    Where a stop sits depends on when the position was opened, and the next position depends on
+    when the stop closed this one, so the bars are walked in order.
+
+    Inputs:
+        - rep: Repeater holding asset data and stops
+        - buy, sell, short, cover: boolean Series, already delayed
+    Output:
+        Returns the sell and cover Series including stop exits
+    """
+    n = len(rep.data)
+    low, high = rep.data[C.LOW].to_numpy(), rep.data[C.HIGH].to_numpy()
+    entries = {C.BUY: buy.to_numpy(), C.SHORT: short.to_numpy()}
+    exits = {C.BUY: sell.to_numpy(copy=True), C.SHORT: cover.to_numpy(copy=True)}
+    entry_delay = {C.BUY: Settings.buy_delay, C.SHORT: Settings.short_delay}
+    exit_delay = {C.BUY: Settings.sell_delay, C.SHORT: Settings.cover_delay}
+    entry_on = {C.BUY: Settings.buy_on, C.SHORT: Settings.short_on}
+    stops = {side: [(level.to_numpy(), trail) for s, level, trail in rep.stops if s == side]
+             for side in (C.BUY, C.SHORT)}
+
+    def is_hit(side, i):
+        if side == C.BUY:
+            return any(low[i] < level for level in levels)
+        return any(high[i] > level for level in levels)
+
+    held, levels, exit_bar = None, [], None
+    for i in range(n):
+        if held and exit_bar is None and is_hit(held, i):
+            exit_bar = i + exit_delay[held]
+        if held and exit_bar == i:
+            exits[held][i] = True
+
+        enter = [side for side in (C.BUY, C.SHORT) if entries[side][i] and not exits[side][i]]
+        if held and (exits[held][i] or any(side != held for side in enter)):
+            held = None
+        if held is None and len(enter) == 1:
+            held, exit_bar = enter[0], None
+            # the stop is set from the bar that gave the signal, not from the fill bar
+            levels = [level[i - entry_delay[held]] for level, _ in stops[held]]
+            # filled at the open after the signal, so the rest of this bar can already hit the
+            # stop. An asset can't enter and exit on one bar, so leave on the next at the earliest
+            if entry_on[held] == C.OPEN and entry_delay[held] > 0 and is_hit(held, i):
+                exit_bar = i + max(exit_delay[held], 1)
+
+        if held:
+            # a trailing stop only moves in favor of the position. fmax/fmin skip missing values
+            tighter = np.fmax if held == C.BUY else np.fmin
+            levels = [tighter(now, level[i]) if trail else now
+                      for now, (level, trail) in zip(levels, stops[held])]
+
+    return pd.Series(exits[C.BUY], index=sell.index), pd.Series(exits[C.SHORT], index=cover.index)
+
 def generate_trade_signals(rep):
     """
     Find trade signals for current asset.
@@ -47,6 +102,8 @@ def generate_trade_signals(rep):
 
     sell = _sell_shift == 1
     cover = _cover_shift == 1
+    if rep.stops:
+        sell, cover = _add_stop_exits(rep, _buy_shift == 1, sell, _short_shift == 1, cover)
     # an entry cancelled by its own exit on the same bar must not close the other side
     buy = (_buy_shift == 1) & ~sell
     short = (_short_shift == 1) & ~cover
@@ -187,6 +244,7 @@ class Repeater:
     data: pd.DataFrame = field(default_factory=pd.DataFrame)
     name: str = ""
     all_cond: pd.DataFrame = field(default_factory=pd.DataFrame)
+    stops: list = field(default_factory=list)
 
 @dataclass
 class Cond:
@@ -195,25 +253,39 @@ class Cond:
     short: pd.DataFrame = field(default_factory=pd.DataFrame)
     cover: pd.DataFrame = field(default_factory=pd.DataFrame)
     all_: pd.DataFrame = field(default_factory=pd.DataFrame)
+    stops: list = field(default_factory=list)
 
-    def apply_stop(self, buy_or_short, current_asset, stop_length, trail="false"):
+    def apply_stop(self, buy_or_short, current_asset, stop_length, trail=False):
+        """
+        Exits a position when price moves against it by stop_length.
+
+        The stop is set at the close of the entry signal bar, minus stop_length for longs and
+        plus stop_length for shorts. It is hit when a later Low (High for shorts) goes past it.
+        The exit then fills like any other sell or cover, using Settings.sell_on/cover_on and
+        the matching delay, not at the stop level. Can be called more than once.
+
+        Inputs:
+            - buy_or_short: C.BUY or C.SHORT
+            - stop_length: distance in price, a number or a Series with a value per bar
+            - trail: if True, the stop follows each close in favor of the position and never
+              moves back. If False, it stays where it was set
+        """
+        if not isinstance(trail, (bool, np.bool_)):
+            raise TypeError(f"trail must be True or False, got {trail!r}")
+
         if buy_or_short == C.BUY:
-            temp_ind = current_asset[C.CLOSE] - stop_length
-            temp = temp_ind[self.buy == 1]
+            level = current_asset[C.CLOSE] - stop_length
+            # the stop can be the only exit
+            if self.sell.empty:
+                self.sell = pd.Series(False, index=current_asset.index)
         elif buy_or_short == C.SHORT:
-            temp_ind = current_asset[C.CLOSE] + stop_length
-            temp = temp_ind[self.short == 1]
+            level = current_asset[C.CLOSE] + stop_length
+            if self.cover.empty:
+                self.cover = pd.Series(False, index=current_asset.index)
+        else:
+            raise ValueError(f"buy_or_short must be {C.BUY!r} or {C.SHORT!r}, got {buy_or_short!r}")
 
-        stops = pd.DataFrame(index=current_asset.index)
-        temp.name = "stop"
-        stops = stops.join(temp)
-        stops = stops.ffill()
-        stops = stops["stop"]
-
-        if buy_or_short == C.BUY:
-            self.sell = (current_asset[C.LOW] < stops) | self.sell
-        elif buy_or_short == C.SHORT:
-            self.cover = (current_asset[C.HIGH] > stops) | self.cover
+        self.stops.append((buy_or_short, level, trail))
 
     def _combine(self):
         if not self.buy.empty:

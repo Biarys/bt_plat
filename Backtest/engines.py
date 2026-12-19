@@ -98,7 +98,7 @@ class PandasEngine(Engine):
             local_cond._combine() # combine all conds into all
             ################################
 
-            rep = Repeater(current_asset, name, local_cond.all_)
+            rep = Repeater(current_asset, name, local_cond.all_, local_cond.stops)
 
             # find trade_signals and trans_prices for an asset
             all_merged = generate_trade_signals(rep)

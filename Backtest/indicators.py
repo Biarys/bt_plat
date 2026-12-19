@@ -37,6 +37,11 @@ class SMA(Indicator):
         return self.result
 
 class ATR(Indicator):
+    """
+    Wilder's Average True Range: starts as the average of the first `period` true ranges, then
+    each new bar counts for 1/period. Empty until there are `period` bars.
+    """
+
     def __init__(self, current_asset, period):
         self.data = current_asset
         self.period = period
@@ -47,5 +52,6 @@ class ATR(Indicator):
         temp["Method2"] = abs(self.data["High"] - self.data["Close"].shift())
         temp["Method3"] = abs(self.data["Low"] - self.data["Close"].shift())
         temp = temp.max(1) # get max of all 3 methods
-        temp = temp.ewm(14).mean()
-        return temp
+        # the first value is a plain average, later ones are smoothed from it
+        seeded = temp.where(np.arange(len(temp)) >= self.period, temp.rolling(self.period).mean())
+        return seeded.ewm(alpha=1 / self.period, adjust=False).mean()

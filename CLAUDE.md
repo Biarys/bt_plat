@@ -92,8 +92,9 @@ Override `logic(self, current_asset, cond)` and assign boolean Series to the `Co
 ([Backtest/processing.py](Backtest/processing.py)); nothing is returned. Optional hooks:
 `preprocessing(data)` (runs once, before any asset - for cross-sectional ranking) and
 `postprocessing(data, cond)` (runs right after `logic`, for stops/take-profits). `Cond` also
-carries `apply_stop(C.BUY | C.SHORT, current_asset, stop_length)`, which ORs a trailing/fixed
-stop into the exit condition. Long-only and short-only are both fine - `Cond._combine()` fills
+carries `apply_stop(C.BUY | C.SHORT, current_asset, stop_length, trail=False)`, which registers a
+fixed or trailing stop. Stops are evaluated later, in `generate_trade_signals`, because they
+depend on when the position was opened; they do not change `cond.sell` / `cond.cover`. Long-only and short-only are both fine - `Cond._combine()` fills
 missing legs with `False`.
 
 Indicators ([Backtest/indicators.py](Backtest/indicators.py)) subclass `Indicator` and do their
