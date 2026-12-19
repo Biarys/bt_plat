@@ -128,6 +128,7 @@ class Backtest():
                 self.keys,
                 self.portfolio.weights,
                 Settings.start_amount,
+                results["close"].apply(pd.Series.last_valid_index),
             )
         except Exception as e:
             logger.exception(e)

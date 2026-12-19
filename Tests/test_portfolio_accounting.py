@@ -235,6 +235,31 @@ class TestTradeList(AccountingTestCase):
         self.assertEqual(exits.iloc[-1], "Open")
         self.assertFalse(exits.iloc[:-1].isin(["Open", "NaT", "nan"]).any())
 
+    def test_duration_of_open_trades_runs_to_the_stocks_last_bar(self):
+        # cut two stocks short, so that they don't all end on the same date
+        read_data = ReaderFactory("csv_files", data_path()).read_data
+        cut = {"AAPL": 100, "T": 300}
+        frames = {}
+        for stock in STOCKS:
+            data = pd.read_csv(data_path(stock), index_col="Date", parse_dates=True)
+            frames[stock] = data.iloc[:len(data) - cut.get(stock, 0)]
+        reader = ReaderFactory("csv_files", data_path())
+        reader.read_data = lambda name: (read_data(name)[0], frames[read_data(name)[0]])
+
+        for strategy in (BuyAndHold, LongOnly):
+            with self.subTest(strategy.__name__):
+                result = strategy("accounting")
+                result.run(reader)
+                trades = result.trade_list
+                still_open = trades["Date_exit"] == "Open"
+                self.assertTrue(still_open.any())
+                end = [frames[symbol].index[-1] if is_open else pd.Timestamp(exit_date)
+                       for symbol, exit_date, is_open
+                       in zip(trades["Symbol"], trades["Date_exit"], still_open)]
+                self.assertEqual(trades["Trade_duration"].tolist(),
+                                 (pd.DatetimeIndex(end) - pd.DatetimeIndex(trades["Date_entry"])).tolist())
+                self.assertEqual(trades["Trade_duration"].dtype.kind, "m")
+
     def test_custom_position_size(self):
         result = self.run_backtest(CustomSize, "AAPL", {"position_size_type": "custom"})
         trades, closes = result.trade_list, load_closes(["AAPL"])

@@ -7,7 +7,7 @@ from Backtest import constants as C
 logger = logging.getLogger(__name__)
 
 
-def build_trade_list(trades, idx, keys, weights, start_amount) -> pd.DataFrame:
+def build_trade_list(trades, idx, keys, weights, start_amount, last_dates) -> pd.DataFrame:
     """
     Builds the final trade list DataFrame from raw trade data and portfolio weights.
 
@@ -17,6 +17,7 @@ def build_trade_list(trades, idx, keys, weights, start_amount) -> pd.DataFrame:
         keys:         list of asset names (must match weights column order)
         weights:      2D numpy array of portfolio weights (time x assets)
         start_amount: initial portfolio value
+        last_dates:   Series with the last date each asset has data for
 
     Returns:
         DataFrame with per-trade entry/exit metrics
@@ -80,9 +81,9 @@ def build_trade_list(trades, idx, keys, weights, start_amount) -> pd.DataFrame:
     # position value at entry
     trade_list[C.POSITION_VALUE] = trade_list[C.WEIGHT] * trade_list[C.ENTRY_PRICE]
 
-    # number of bars held
+    # time held. Open trades are measured to the asset's last bar, same as their exit price
     exit_dt = pd.to_datetime(trade_list[C.DATE_EXIT], errors="coerce")
+    exit_dt = exit_dt.fillna(trade_list[C.SYMBOL].map(last_dates))
     trade_list[C.TRADE_DURATION] = exit_dt - trade_list[C.DATE_ENTRY]
-    trade_list[C.TRADE_DURATION] = trade_list[C.TRADE_DURATION].fillna("Open")
 
     return trade_list
