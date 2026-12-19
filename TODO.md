@@ -5,8 +5,8 @@ earlier items unblock or de-risk later ones.
 
 ## Tier 0 - correctness bugs (fix before anything else)
 
-- [ ] **No cash constraint on position sizing.** `Portfolio._execute_buy`
-      ([Backtest/portfolio.py](Backtest/portfolio.py#L86)) sizes every buy off `self.value`
+- [ ] **No cash constraint on position sizing.** `Portfolio._open_positions`
+      ([Backtest/portfolio.py](Backtest/portfolio.py#L87)) sizes every entry off `self.value`
       and never checks `avail_amount`. `avail_amount` is currently write-only - decremented
       and incremented but never read - so simultaneous signals can invest well over 100% of
       capital with no error. Needs both a cash check and a priority rule for which signals get
@@ -22,11 +22,16 @@ earlier items unblock or de-risk later ones.
       with `buy_delay=0` fills at the open of the same bar whose close generated the signal.
       Needs one modeled "execution timing" concept instead of two independent knobs.
 - [ ] **No fees, slippage, or spread anywhere.** `Portfolio.fees` is initialized
-      ([Backtest/portfolio.py:21](Backtest/portfolio.py#L21)) and never touched.
+      ([Backtest/portfolio.py:27](Backtest/portfolio.py#L27)) and never touched.
 - [ ] **No split/dividend adjustment** on raw OHLCV data - a split reads as a fake price crash.
-- [ ] **Two independent computations of portfolio value** (`self.value` maintained in the bar
+- [x] **Two independent computations of portfolio value** (`self.value` maintained in the bar
       loop vs. `_generate_equity_curve` recomputing from weights × fluctuation) with nothing
-      asserting they agree.
+      asserting they agree. Fixed: `self.value` is the only calculation, and
+      `Tests/test_portfolio_accounting.py` rebuilds it from the trade list.
+- [ ] **Stops fill at the close, not at the stop price.** A stopped trade exits at
+      `sell_on`/`cover_on`, so its loss can be bigger or smaller than the stop distance.
+- [ ] **No forced close when the account runs out.** No new positions open at zero equity or
+      below, but open ones stay open and can keep losing. Decide together with the cash limit.
 
 ## Tier 1 - structural refactors
 
@@ -76,11 +81,10 @@ earlier items unblock or de-risk later ones.
       per-run config object above.
 - [ ] **Persistence layer**: wire `database_stuff.py` into the actual pipeline; run registry
       keyed by strategy + config hash.
-- [ ] **Testing**: current suite is a single golden-file diff against Excel baselines
-      (`Tests/{Long,Short,Both}`), so any Tier 0 fix (fees, leverage cap) invalidates every
-      baseline at once with no way to localize a break. Add unit tests on synthetic data for
-      `generate_trade_signals`, `_position_sizer`, and cash accounting, plus invariants (cash
-      never negative, weights zero after exit, equity == start + sum of trade profits).
+- [ ] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
+      tested on the real data in `stock_data`, next to the Excel baselines
+      (`Tests/{Long,Short,Both}`). Still missing: a check that cash never goes negative, which
+      needs the Tier 0 cash limit first. Fees and the cash limit will change the baselines.
 
 ## Charting feature
 
@@ -103,8 +107,8 @@ earlier items unblock or de-risk later ones.
       exist per trade; map directly onto chart markers, no new plumbing needed.
 - [ ] **Add a real API layer** to `Middleware` (currently three template routes, zero data
       endpoints): `/api/bars`, `/api/run` (returns a windowed `BacktestResult`), `/ws/stream`
-      for live push. Flask 1.1.2 + polling won't do live push - either Flask-SocketIO or start
-      new work on FastAPI. Redis (already in `requirements.txt`, currently unused) is the
+      for live push. Flask + polling won't do live push - either Flask-SocketIO or start
+      new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the
       natural pub/sub bus between the live-trading process and web workers.
 - [ ] **"Live update" - build the code-edit loop first, live-market-data loop second** (they
       share little):
@@ -135,16 +139,16 @@ earlier items unblock or de-risk later ones.
         `auto_trading` except one path string in `Backtest/settings.py:34`
         (`path_to_mapping = r"auto_trading/mapping.json"`) - move that default into the IB
         package itself.)
-  - [ ] Split `requirements.txt` into core deps + an IB-only extra (`ibapi==9.76.1`), and give
-        `setup.py` (currently empty) real content with `extras_require={"ib": [...]}` so
-        `pip install bt_plat` never pulls in IB's non-commercial-licensed code path unless
+  - [ ] Move `ibapi` from the core dependencies in `pyproject.toml` to an optional `ib`
+        extra, so a plain install never pulls in IB's non-commercial-licensed code path unless
         explicitly requested.
   - [ ] Separate the SMTP/email-alerting code (`auto_trading/other.py`,
         `Backtest/config.py` credentials) from the IB-specific code - unrelated concerns
         currently bundled together.
-- [ ] Confirm `ibapi==9.76.1` is the official IBG LLC package, not one of the unofficial PyPI
+- [ ] Confirm `ibapi==9.81.1.post1` is the official IBG LLC package, not one of the unofficial PyPI
       mirrors (`ibapi-latest`, `ibapi-stable`) - and consider updating the pin (current IB API
-      is on the 10.x line).
+      is on the 10.x line). PyPI lists IBG LLC as the author, but uploaders fill that in
+      themselves, so it is not proof.
 - [ ] Revisit market-data redistribution rights (IB, Quandl, or any other vendor) before any
       feature displays vendor-sourced data to a second person's account, not just the
       developer's own - this applies to charting more than anything else. (Deferred while no
@@ -152,6 +156,8 @@ earlier items unblock or de-risk later ones.
 
 ## Housekeeping (small, low-risk)
 
+- [ ] Remove the database password from the comment in `Backtest/database_stuff.py`. It is also in
+      the git history, so change it wherever it is used.
 - [ ] Fix `Settings.read_from` default of `"csvFiles"`, which `ReaderFactory` rejects (valid
       keys: `hdf`, `csv_file`, `csv_files`, `at`).
 - [ ] Fix the stale `__main__` block in
