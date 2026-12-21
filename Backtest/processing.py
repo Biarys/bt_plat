@@ -175,6 +175,9 @@ def match_trans_prices(rep, all_merged, stop_exits):
     if stop_exits:
         dates = rep.data.index
         def add(prices, new):
+            # an empty Series has no dates, and joining it would turn the index into plain objects
+            if len(new) == 0:
+                return prices
             new = pd.Series(new, dtype=float)
             return pd.concat([prices.drop(new.index, errors="ignore"), new]).sort_index().rename_axis(dates.name)
 
