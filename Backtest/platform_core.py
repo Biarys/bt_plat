@@ -14,6 +14,7 @@ from Backtest.engines import PandasEngine, SparkEngine
 from Backtest import constants as C
 from Backtest.processing import AggTrades, AggTransPrice
 from Backtest.results import build_trade_list
+from Backtest.statistics import Statistics
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ class Backtest():
         self.stop_length = pd.DataFrame()
         self.custom_stop_size = None
         self.trade_list = None
+        self._statistics = None
         self.universe_ranking = pd.DataFrame()
         self.real_time = real_time
         self.keys = None
@@ -87,12 +89,26 @@ class Backtest():
         """
         pass
 
+    @property
+    def statistics(self):
+        """Statistics of the last run. Calculated when first used."""
+        if self._statistics is None:
+            if self.trade_list is None:
+                raise RuntimeError("Call run() before using statistics.")
+            portfolio = self.portfolio
+            # a position opened and stopped out on one bar is only in entry_shares
+            in_market = ((portfolio.weights != 0) | (portfolio.entry_shares != 0)).any(axis=1)
+            self._statistics = Statistics(
+                self.trade_list, portfolio.equity_curve, in_market, portfolio.start_amount)
+        return self._statistics
+
     def _run_portfolio(self, data):
         """
         Calculate profit and loss for the strategy
         """
         try:
             logger.info("Backtester started!")
+            self._statistics = None
             results = self.engine.run(data) # get data for single assets
             
             # assign returned results to self to maintain compatibility

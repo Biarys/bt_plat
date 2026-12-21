@@ -52,6 +52,10 @@ def build_trade_list(trades, idx, keys, entry_shares, start_amount, last_dates) 
         -trade_list[C.WEIGHT],
     )
 
+    # best and worst profit while the trade was open, before commission. Per share until here
+    trade_list[C.MFE] *= trade_list[C.WEIGHT]
+    trade_list[C.MAE] *= trade_list[C.WEIGHT]
+
     # $ change
     trade_list[C.DOLLAR_CHANGE] = trade_list[C.EXIT_PRICE] - trade_list[C.ENTRY_PRICE]
 

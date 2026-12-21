@@ -35,6 +35,8 @@ class BarExit:
     late: bool
     # the position was also opened on this bar
     same_bar: bool
+    # closed by a stop, not by a rule
+    stop: bool
 
 def _exits_after_entry():
     """For each side, whether a rule exit fills later in the day than an entry on the same bar."""
@@ -95,7 +97,7 @@ def _walk_bars(rep, buy, sell, short, cover):
             price = None if leaves and exit_on[held] == C.OPEN else stop_fill(held, i)
             if price is not None:
                 late = enters_at_open and price != open_[i] and other not in enter
-                bar_exits.append(BarExit(held, i, price, late, same_bar=False))
+                bar_exits.append(BarExit(held, i, price, late, same_bar=False, stop=True))
                 exits[held][i] = leaves = True
                 enter = [side for side in enter if side != held]
             if leaves:
@@ -114,10 +116,11 @@ def _walk_bars(rep, buy, sell, short, cover):
             # filled at the open after the signal, so the rest of this bar can already hit the stop
             if entry_on[held] == C.OPEN and entry_delay[held] > 0:
                 price = stop_fill(held, i)
+            stopped = price is not None
             if price is None and exits[held][i]:
                 price = exit_price[held][i]
             if price is not None:
-                bar_exits.append(BarExit(held, i, price, late=True, same_bar=True))
+                bar_exits.append(BarExit(held, i, price, late=True, same_bar=True, stop=stopped))
                 entries[held][i] = False
                 # the entry still closes an open position on the other side
                 exits[opposite[held]][i] = True
@@ -278,7 +281,48 @@ def match_entry_ranks(rep, rank, trans_prices_dict):
     ])
     return ranks.sort_index().rename(rep.name)
 
-def generate_trades(rep, all_merged, trans_prices_dict):
+def _find_excursions(rep, trades, bar_exits):
+    """
+    Finds how far price moved in favor of each trade and against it while it was open.
+
+    The entry bar counts only if the entry filled at its open, and the exit bar only if the exit
+    filled at its close. For other fills it isn't known which prices of the bar came before them,
+    so an exit bar adds just its open and the fill price.
+
+    Inputs:
+        - trades: DataFrame with trade entries and exits. The exit date is missing if still open
+        - bar_exits: list of BarExit
+    Output:
+        Returns two arrays, $ per share: the best profit (never below 0) and the worst (never above 0)
+    """
+    open_, high, low = (rep.data[column].to_numpy() for column in (C.OPEN, C.HIGH, C.LOW))
+    dates = rep.data.index
+    first = dates.searchsorted(trades[C.DATE_ENTRY])
+    still_open = trades[C.DATE_EXIT].isna().to_numpy()
+    last = np.where(still_open, len(dates) - 1, dates.searchsorted(trades[C.DATE_EXIT]))
+    entry_on = {C.LONG: Settings.buy_on, C.SHORT: Settings.short_on}
+    exit_on = {C.LONG: Settings.sell_on, C.SHORT: Settings.cover_on}
+    stopped = {(C.LONG if s.side == C.BUY else C.SHORT, s.bar) for s in bar_exits if s.stop}
+
+    best, worst = np.zeros(len(trades)), np.zeros(len(trades))
+    columns = zip(trades[C.DIRECTION], trades[C.ENTRY_PRICE], trades[C.EXIT_PRICE], first, last, still_open)
+    for i, (direction, entry, exit_, start, end, is_open) in enumerate(columns):
+        enters_at_open = entry_on[direction] == C.OPEN
+        whole_exit_bar = is_open or (exit_on[direction] == C.CLOSE and (direction, end) not in stopped)
+        bars = slice(start if enters_at_open else start + 1, end + 1 if whole_exit_bar else end)
+        prices = [entry, exit_]
+        if end > start and not whole_exit_bar:
+            prices.append(open_[end])
+        # fmax and fmin skip missing values
+        highest = np.fmax.reduce(high[bars], initial=np.fmax.reduce(prices))
+        lowest = np.fmin.reduce(low[bars], initial=np.fmin.reduce(prices))
+        if direction == C.LONG:
+            best[i], worst[i] = highest - entry, lowest - entry
+        else:
+            best[i], worst[i] = entry - lowest, entry - highest
+    return best, worst
+
+def generate_trades(rep, all_merged, trans_prices_dict, bar_exits):
     """
     Generates DataFrame with trade entries, exits, and transaction prices
 
@@ -286,6 +330,7 @@ def generate_trades(rep, all_merged, trans_prices_dict):
         - rep: Repeater holding asset data
         - all_merged: raw trade signals from generate_trade_signals
         - trans_prices: dictionary of transaction prices
+        - bar_exits: list of BarExit
     Outputs:
         dictionary containing:
         - trades: DataFrame with trade entry, exits
@@ -306,8 +351,6 @@ def generate_trades(rep, all_merged, trans_prices_dict):
     short = short.join(cover, how="outer", lsuffix="_entry", rsuffix="_exit")
 
     trades = pd.concat([long, short])
-    still_open = trades[C.DATE_EXIT].isna()
-    trades[C.DATE_EXIT] = trades[C.DATE_EXIT].astype(str).mask(still_open, "Open")
 
     # hardcoded Close cuz if still in trade, needs latest quote
     trades[rep.name + "_exit"] = trades[rep.name + "_exit"].fillna(rep.data.iloc[-1][C.CLOSE])
@@ -320,6 +363,11 @@ def generate_trades(rep, all_merged, trans_prices_dict):
             rep.name + "_exit": C.EXIT_PRICE,
         },
         inplace=True)
+
+    trades[C.MFE], trades[C.MAE] = _find_excursions(rep, trades, bar_exits)
+
+    still_open = trades[C.DATE_EXIT].isna()
+    trades[C.DATE_EXIT] = trades[C.DATE_EXIT].astype(str).mask(still_open, "Open")
 
     # ? use in_trade_price - in_trade_price.shift(1) ?
     price_fluctuation_dollar = rep.data[C.CLOSE] - rep.data[C.CLOSE].shift()

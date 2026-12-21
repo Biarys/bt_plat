@@ -68,9 +68,9 @@ earlier items unblock or de-risk later ones.
 
 ## Tier 2 - missing features (build in this order)
 
-- [ ] **Stats/results module**: CAGR, Sharpe/Sortino, max drawdown + duration, exposure, win
-      rate, profit factor, MAE/MFE, monthly returns table, benchmark comparison. Biggest
-      functional gap - `database_stuff.py` has the schema commented out already.
+- [x] **Statistics**: CAGR, Sharpe/Sortino, max drawdown + duration, time in market, win rate,
+      profit factor, MAE/MFE, monthly returns table. In `Backtest/statistics.py`.
+- [ ] **Benchmark comparison** in the statistics, e.g. against buy and hold.
 - [ ] **Cost model**: spread, short borrow, interest on idle cash, maximum commission per order.
       Per-share, percentage and minimum commission are done.
 - [ ] **Margin**: every long is paid in full today. With borrowed money, losses on open longs

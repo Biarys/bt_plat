@@ -78,8 +78,8 @@ All 12 are exported and compared in `test_multicharts.py`. A tick means they mat
 
 ## 2. Future features
 
-A tick here means the MultiCharts run is done and exported. The backtester doesn't have these features
-yet, so nothing is compared. Move a run to section 1 once its feature is built and matches.
+A tick here means the MultiCharts run is done and exported. Except for run 14, the backtester doesn't
+have these features yet, so nothing is compared. Move a run to section 1 once its feature is built and matches.
 
 Runs 15, 16, 17 and 19 use `tests4.txt`. With it MultiCharts skips the first bar of each file, so drop
 that bar before comparing. A Python copy of the script then gives the same dates and prices for
@@ -88,10 +88,11 @@ every trade.
 - [x] **13. Slippage.** Exported. Runs 2 (13a) and 3 (13b) with $0.05 per share on every entry and
       exit. Compare only trades entered before 2024-08-12 (13a) and 2024-08-16 (13b): after that cash
       runs short and MultiCharts makes some trades smaller.
-- [x] **14. Statistics.** Exported: the full reports of runs 1, 7 and 8 have Sharpe, Sortino, max
-      drawdown, time in the market, win rate, profit factor and monthly results. Run-up and drawdown
-      in their trade lists are MFE and MAE. Interest rate is 0, minimum acceptable return 2%.
-      Saved in `Tests/MultiCharts/reports` for runs 1, 7 (AAPL) and 8, see below.
+- [x] **14. Statistics.** Built and compared in `test_statistics.py`. The full reports of runs 1, 7
+      and 8 have Sharpe, Sortino, max drawdown, time in the market, win rate, profit factor and
+      monthly results. Run-up and drawdown in their trade lists are MFE and MAE. Interest rate is 0,
+      minimum acceptable return 2%. Saved in `Tests/MultiCharts/reports` for runs 1, 7 (AAPL) and 8,
+      see below.
 - [x] **15. Margin.** Exported for DY and JPM. Run 2, long only, with 200% of equity per trade and
       margin 50%. Allow 2 shares of difference for JPM: MultiCharts bought one share less on
       1970-11-13, when the money was exactly enough, and later sizes follow from that.
@@ -120,8 +121,14 @@ every trade.
 
 - **Sharpe:** average monthly % gain / its sample standard deviation, no interest rate taken off.
   Annualized is that times the square root of 12. Matches all three runs.
-- **Sortino:** formula not found yet.
-- **Drawdown:** larger than the daily files give, up to 8% in dollars.
+- **Sortino:** formula not found yet, so ours isn't compared. Ours is the average monthly % gain /
+  the square root of the average squared loss, times the square root of 12.
+- **Drawdown:** larger than the daily files give, up to 8% in dollars. Ours uses closes and matches
+  the daily files.
+- **Run-up and drawdown per trade:** the entry bar counts only if the entry is at its open, the exit
+  bar only if the exit is at its close. A trade opened at the last close is an exception.
+- **Run 1** is compared until 2026-01-14. Then MultiCharts opens a DY trade that we skip, because
+  the cash doesn't cover it.
 - **Profit factor:** has a minus sign when the result is a loss. Ignore the sign.
 - **Net profit:** leaves out trades still open at the end. The daily, monthly and annual files
   include them.

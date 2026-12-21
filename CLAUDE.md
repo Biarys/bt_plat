@@ -32,6 +32,7 @@ Settings.read_from_csv_path = "Tests/AmiBroker/data"
 s = StrategySMALong("MyRun")
 s.run(ReaderFactory(Settings.read_from, Settings.read_from_csv_path))
 print(s.trade_list)
+print(s.statistics)
 ```
 
 Tests (must run from the repo root - baseline paths are built from `os.getcwd()`):
@@ -85,6 +86,11 @@ aggregate -> `Portfolio` -> `build_trade_list`.
    equity curve. Weights are a numpy array of **share counts** (negative for shorts).
 6. **Results** ([Backtest/results.py](Backtest/results.py)) - `build_trade_list` joins trades
    to portfolio weights and produces the final per-trade P&L DataFrame on `self.trade_list`.
+7. **Statistics** ([Backtest/statistics.py](Backtest/statistics.py)) - `self.statistics` is
+   calculated from the trade list and the equity curve when first used: `summary` (All, Long,
+   Short), `by_symbol`, `monthly`, `annual`, `monthly_table`, `drawdown`. `print(s.statistics)`
+   shows the summary. Per-trade `MFE` and `MAE` are found in `_find_excursions`
+   ([Backtest/processing.py](Backtest/processing.py)), because they need each asset's prices.
 
 ### Writing a strategy
 
