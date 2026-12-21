@@ -94,7 +94,9 @@ Override `logic(self, current_asset, cond)` and assign boolean Series to the `Co
 `postprocessing(data, cond)` (runs right after `logic`, for stops/take-profits). `Cond` also
 carries `apply_stop(C.BUY | C.SHORT, current_asset, stop_length, trail=False)`, which registers a
 fixed or trailing stop. Stops are evaluated later, in `generate_trade_signals`, because they
-depend on when the position was opened; they do not change `cond.sell` / `cond.cover`.
+depend on when the position was opened; they do not change `cond.sell` / `cond.cover`. A stop
+fills on the bar that reaches it, at the stop price or at the open if the bar opens past it;
+`sell_on`/`cover_on` and the exit delays don't apply to stops.
 `cond.rank` (optional numeric Series, highest first) decides which entries get cash first when
 several assets enter on one bar; an entry that costs more than the cash left is skipped. Long-only and short-only are both fine - `Cond._combine()` fills
 missing legs with `False`.

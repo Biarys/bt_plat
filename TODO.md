@@ -25,8 +25,8 @@ earlier items unblock or de-risk later ones.
       loop vs. `_generate_equity_curve` recomputing from weights × fluctuation) with nothing
       asserting they agree. Fixed: `self.value` is the only calculation, and
       `Tests/test_portfolio_accounting.py` rebuilds it from the trade list.
-- [ ] **Stops fill at the close, not at the stop price.** A stopped trade exits at
-      `sell_on`/`cover_on`, so its loss can be bigger or smaller than the stop distance.
+- [x] **Stops fill at the close, not at the stop price.** Fixed: a stop fills on the bar that
+      reaches it, at the stop price, or at the open if the bar opens past it.
 - [ ] **No forced close when the account runs out.** No new positions open at zero equity or
       below, but open ones stay open and can keep losing.
 

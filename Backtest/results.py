@@ -8,15 +8,15 @@ from Backtest.utils import _commission
 logger = logging.getLogger(__name__)
 
 
-def build_trade_list(trades, idx, keys, weights, start_amount, last_dates) -> pd.DataFrame:
+def build_trade_list(trades, idx, keys, entry_shares, start_amount, last_dates) -> pd.DataFrame:
     """
-    Builds the final trade list DataFrame from raw trade data and portfolio weights.
+    Builds the final trade list DataFrame from raw trade data and position sizes.
 
     Parameters:
         trades:       raw trades DataFrame from Agg_Trades
         idx:          time index of the portfolio
-        keys:         list of asset names (must match weights column order)
-        weights:      2D numpy array of portfolio weights (time x assets)
+        keys:         list of asset names (must match entry_shares column order)
+        entry_shares: 2D numpy array of shares opened on each bar (time x assets)
         start_amount: initial portfolio value
         last_dates:   Series with the last date each asset has data for
 
@@ -43,7 +43,7 @@ def build_trade_list(trades, idx, keys, weights, start_amount, last_dates) -> pd
         dates_locs = np.searchsorted(idx, dates)
         asset_loc = keys.index(asset)
         # ? might have problems with scaling (probably will)
-        trade_list.loc[asset_idx, C.WEIGHT] = weights[dates_locs, asset_loc]
+        trade_list.loc[asset_idx, C.WEIGHT] = entry_shares[dates_locs, asset_loc]
 
     # display positive weight for short trades (instead of negative shares)
     trade_list[C.WEIGHT] = np.where(

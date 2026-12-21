@@ -100,6 +100,7 @@ class Backtest():
             self.agg_trans_prices.sell_price = results["sell_price"]
             self.agg_trans_prices.short_price = results["short_price"]
             self.agg_trans_prices.cover_price = results["cover_price"]
+            self.agg_trans_prices.late_exit = results["late_exit"]
             self.agg_trades.price_fluctuation_dollar = results["price_fluctuation_dollar"]
             self.agg_trades.trades = results["trades"]
             self.agg_stop_length = results["stop_length"]
@@ -126,7 +127,7 @@ class Backtest():
                 self.agg_trades.trades,
                 self.idx,
                 self.keys,
-                self.portfolio.weights,
+                self.portfolio.entry_shares,
                 Settings.start_amount,
                 results["close"].apply(pd.Series.last_valid_index),
             )

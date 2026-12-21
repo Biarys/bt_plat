@@ -42,6 +42,7 @@ class PandasEngine(Engine):
             agg_sell_price = pd.DataFrame()
             agg_short_price = pd.DataFrame()
             agg_cover_price = pd.DataFrame()
+            agg_late_exit = pd.DataFrame()
             agg_price_fluctuation_dollar = pd.DataFrame()
             agg_close = pd.DataFrame()
             agg_trades = pd.DataFrame()
@@ -54,6 +55,7 @@ class PandasEngine(Engine):
                 agg_sell_price = _aggregate(agg_sell_price, res.sell_price)
                 agg_short_price = _aggregate(agg_short_price, res.short_price)
                 agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
+                agg_late_exit = _aggregate(agg_late_exit, res.late_exit)
                 agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
                 agg_close = _aggregate(agg_close, res.close)
                 agg_entry_rank = _aggregate(agg_entry_rank, res.entry_rank)
@@ -68,6 +70,7 @@ class PandasEngine(Engine):
                 "sell_price": agg_sell_price,
                 "short_price": agg_short_price,
                 "cover_price": agg_cover_price,
+                "late_exit": agg_late_exit,
                 "price_fluctuation_dollar": agg_price_fluctuation_dollar,
                 "close": agg_close,
                 "trades": agg_trades,
@@ -104,8 +107,8 @@ class PandasEngine(Engine):
             rep = Repeater(current_asset, name, local_cond.all_, local_cond.stops)
 
             # find trade_signals and trans_prices for an asset
-            all_merged = generate_trade_signals(rep)
-            trans_prices_dict = match_trans_prices(rep, all_merged)
+            all_merged, stop_exits = generate_trade_signals(rep)
+            trans_prices_dict = match_trans_prices(rep, all_merged, stop_exits)
             trades_dict = generate_trades(rep, all_merged, trans_prices_dict)
 
             res = SingleAssetResult(
@@ -114,6 +117,7 @@ class PandasEngine(Engine):
                 sell_price=trans_prices_dict["sell_price"],
                 short_price=trans_prices_dict["short_price"],
                 cover_price=trans_prices_dict["cover_price"],
+                late_exit=trans_prices_dict["late_exit"],
                 price_fluctuation_dollar=trades_dict["price_fluctuation_dollar"],
                 close=current_asset[C.CLOSE].rename(name),
                 trades=trades_dict["trades"],
@@ -183,6 +187,7 @@ class SparkEngine(Engine):
             agg_sell_price = pd.DataFrame()
             agg_short_price = pd.DataFrame()
             agg_cover_price = pd.DataFrame()
+            agg_late_exit = pd.DataFrame()
             agg_price_fluctuation_dollar = pd.DataFrame()
             agg_close = pd.DataFrame()
             agg_trades = pd.DataFrame()
@@ -195,6 +200,7 @@ class SparkEngine(Engine):
                 agg_sell_price = _aggregate(agg_sell_price, res.sell_price)
                 agg_short_price = _aggregate(agg_short_price, res.short_price)
                 agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
+                agg_late_exit = _aggregate(agg_late_exit, res.late_exit)
                 agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
                 agg_close = _aggregate(agg_close, res.close)
                 agg_entry_rank = _aggregate(agg_entry_rank, res.entry_rank)
@@ -209,6 +215,7 @@ class SparkEngine(Engine):
                 "sell_price": agg_sell_price,
                 "short_price": agg_short_price,
                 "cover_price": agg_cover_price,
+                "late_exit": agg_late_exit,
                 "price_fluctuation_dollar": agg_price_fluctuation_dollar,
                 "close": agg_close,
                 "trades": agg_trades,

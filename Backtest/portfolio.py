@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import logging
+from Backtest import constants as C
 from Backtest.settings import Settings
 from Backtest.utils import _commission, _find_affected_assets, _roll_prev_value_np
 
@@ -15,10 +16,13 @@ class Portfolio:
                      entry value; the exit returns that value plus the trade's profit.
                      Short sale proceeds are never counted as available.
     - fees:          commission paid on each bar, already taken out of avail_amount
-    - weights:       shares held (time x assets), negative for shorts
+    - weights:       shares held at the bar's close (time x assets), negative for shorts
+    - entry_shares:  shares opened on each bar, negative for shorts. A position can be stopped
+                     out on the bar it was opened on, and then never shows up in weights
     """
     def __init__(self, close, idx, keys):
         self.weights = np.zeros((len(idx), len(keys)))
+        self.entry_shares = np.zeros_like(self.weights)
         self.value = np.array([0]*len(idx), dtype=float)
         self.value[0] = Settings.start_amount
         self.avail_amount = np.array([0]*len(idx), dtype=float)
@@ -62,14 +66,13 @@ class Portfolio:
         try:
             logger.debug(f"Executing trades for {current_bar}")
             # exits go first: on a reversal the old position has to be closed before the new one opens
-            if (current_bar in agg_trans_prices.sell_price.index):
-                self._close_positions(current_bar, current_bar_int, agg_trans_prices.sell_price)
-
-            if (current_bar in agg_trans_prices.cover_price.index):
-                self._close_positions(current_bar, current_bar_int, agg_trans_prices.cover_price)
+            self._close_positions(current_bar, current_bar_int, agg_trans_prices, late=False)
 
             if (current_bar in entry_rank.index):
                 self._open_positions(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank)
+
+            # stops hit during the bar, after entries at its open
+            self._close_positions(current_bar, current_bar_int, agg_trans_prices, late=True)
         except Exception as e:
             logger.exception(f"Error in _execute_trades for {current_bar}: {e}")
             raise
@@ -125,6 +128,7 @@ class Portfolio:
             if cost > avail_amount:
                 continue
             self.weights[current_bar_int][asset] = side * shares
+            self.entry_shares[current_bar_int][asset] = side * shares
             self.entry_price[asset] = price
             avail_amount -= cost
             self.avail_amount[current_bar_int] -= cost
@@ -142,16 +146,28 @@ class Portfolio:
         profit = shares * (self.close.values[current_bar_int - 1] - self.entry_price)
         return -profit[(shares < 0) & (profit < 0)].sum()
 
-    def _close_positions(self, current_bar, current_bar_int, trans_prices):
-        affected_assets = _find_affected_assets(trans_prices, current_bar)
-        price = trans_prices.loc[current_bar, affected_assets].values
+    def _close_positions(self, current_bar, current_bar_int, agg_trans_prices, late):
+        """Closes this bar's exits: the late ones, or all others."""
+        late_exit = agg_trans_prices.late_exit
+        has_late = current_bar in late_exit.index
+        if late and not has_late:
+            return
 
-        shares = self.weights[current_bar_int][affected_assets]
-        fee = _commission(shares, price).sum()
-        self.avail_amount[current_bar_int] += self._position_value(
-            shares, price, self.entry_price[affected_assets]) - fee
-        self.fees[current_bar_int] += fee
-        self.weights[current_bar_int][affected_assets] = 0
+        for direction, trans_prices in ((C.LONG, agg_trans_prices.sell_price), (C.SHORT, agg_trans_prices.cover_price)):
+            if current_bar not in trans_prices.index:
+                continue
+            affected_assets = _find_affected_assets(trans_prices, current_bar)
+            if has_late:
+                is_late = late_exit.loc[current_bar].values == direction
+                affected_assets = affected_assets & (is_late == late)
+            price = trans_prices.loc[current_bar, affected_assets].values
+
+            shares = self.weights[current_bar_int][affected_assets]
+            fee = _commission(shares, price).sum()
+            self.avail_amount[current_bar_int] += self._position_value(
+                shares, price, self.entry_price[affected_assets]) - fee
+            self.fees[current_bar_int] += fee
+            self.weights[current_bar_int][affected_assets] = 0
 
     def _position_sizer(self, port_value, trans_prices, current_bar, agg_custom_stop, include_fees=False):
         """

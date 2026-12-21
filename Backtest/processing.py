@@ -22,52 +22,83 @@ def _merge_signals(cond, out, rep, col_name):
 
     return df
 
-def _add_stop_exits(rep, buy, sell, short, cover):
+@dataclass
+class StopExit:
+    """A position closed by a stop: the bar number, the fill price and whether it is a late exit."""
+    side: str
+    bar: int
+    price: float
+    # filled during the bar, after entries at its open. The cash can't pay for those entries
+    late: bool
+    # the position was also opened on this bar
+    same_bar: bool
+
+def _apply_stops(rep, buy, sell, short, cover):
     """
-    Adds exits caused by stops to the sell and cover signals.
+    Finds the exits caused by stops and adds them to the signals.
 
     Where a stop sits depends on when the position was opened, and the next position depends on
     when the stop closed this one, so the bars are walked in order.
+
+    A stop works like an order waiting at the broker: it fills on the bar that reaches it, at the
+    stop price, or at the open if the bar opens past it. Settings.sell_on/cover_on and the exit
+    delays don't apply to it.
 
     Inputs:
         - rep: Repeater holding asset data and stops
         - buy, sell, short, cover: boolean Series, already delayed
     Output:
-        Returns the sell and cover Series including stop exits
+        Returns the four Series including stop exits, and a list of StopExit. A trade that opens
+        and closes on one bar is only in the list, because a bar holds one signal per side
     """
-    n = len(rep.data)
-    low, high = rep.data[C.LOW].to_numpy(), rep.data[C.HIGH].to_numpy()
-    entries = {C.BUY: buy.to_numpy(), C.SHORT: short.to_numpy()}
+    open_, low, high = (rep.data[col].to_numpy() for col in (C.OPEN, C.LOW, C.HIGH))
+    entries = {C.BUY: buy.to_numpy(copy=True), C.SHORT: short.to_numpy(copy=True)}
     exits = {C.BUY: sell.to_numpy(copy=True), C.SHORT: cover.to_numpy(copy=True)}
     entry_delay = {C.BUY: Settings.buy_delay, C.SHORT: Settings.short_delay}
-    exit_delay = {C.BUY: Settings.sell_delay, C.SHORT: Settings.cover_delay}
     entry_on = {C.BUY: Settings.buy_on, C.SHORT: Settings.short_on}
+    exit_on = {C.BUY: Settings.sell_on, C.SHORT: Settings.cover_on}
+    opposite = {C.BUY: C.SHORT, C.SHORT: C.BUY}
+    enters_at_open = C.OPEN in entry_on.values()
     stops = {side: [(level.to_numpy(), trail) for s, level, trail in rep.stops if s == side]
              for side in (C.BUY, C.SHORT)}
 
-    def is_hit(side, i):
+    def stop_fill(side, i):
+        """Fill price if bar i reaches a stop, else None. The closest stop is reached first."""
         if side == C.BUY:
-            return any(low[i] < level for level in levels)
-        return any(high[i] > level for level in levels)
+            hit = [level for level in levels if low[i] <= level]
+            return min(open_[i], max(hit)) if hit else None
+        hit = [level for level in levels if high[i] >= level]
+        return max(open_[i], min(hit)) if hit else None
 
-    held, levels, exit_bar = None, [], None
-    for i in range(n):
-        if held and exit_bar is None and is_hit(held, i):
-            exit_bar = i + exit_delay[held]
-        if held and exit_bar == i:
-            exits[held][i] = True
-
+    held, levels, stop_exits = None, [], []
+    for i in range(len(rep.data)):
         enter = [side for side in (C.BUY, C.SHORT) if entries[side][i] and not exits[side][i]]
-        if held and (exits[held][i] or any(side != held for side in enter)):
-            held = None
+        if held:
+            other = opposite[held]
+            leaves = exits[held][i] or other in enter
+            # a rule exit at the open comes before anything that happens during the bar
+            price = None if leaves and exit_on[held] == C.OPEN else stop_fill(held, i)
+            if price is not None:
+                late = enters_at_open and price != open_[i] and other not in enter
+                stop_exits.append(StopExit(held, i, price, late, same_bar=False))
+                exits[held][i] = leaves = True
+                enter = [side for side in enter if side != held]
+            if leaves:
+                held = None
+
         if held is None and len(enter) == 1:
-            held, exit_bar = enter[0], None
+            held = enter[0]
             # the stop is set from the bar that gave the signal, not from the fill bar
             levels = [level[i - entry_delay[held]] for level, _ in stops[held]]
-            # filled at the open after the signal, so the rest of this bar can already hit the
-            # stop. An asset can't enter and exit on one bar, so leave on the next at the earliest
-            if entry_on[held] == C.OPEN and entry_delay[held] > 0 and is_hit(held, i):
-                exit_bar = i + max(exit_delay[held], 1)
+            # filled at the open after the signal, so the rest of this bar can already hit the stop
+            if entry_on[held] == C.OPEN and entry_delay[held] > 0:
+                price = stop_fill(held, i)
+                if price is not None:
+                    stop_exits.append(StopExit(held, i, price, late=True, same_bar=True))
+                    entries[held][i] = False
+                    # the entry still closes an open position on the other side
+                    exits[opposite[held]][i] = True
+                    held = None
 
         if held:
             # a trailing stop only moves in favor of the position. fmax/fmin skip missing values
@@ -75,7 +106,8 @@ def _add_stop_exits(rep, buy, sell, short, cover):
             levels = [tighter(now, level[i]) if trail else now
                       for now, (level, trail) in zip(levels, stops[held])]
 
-    return pd.Series(exits[C.BUY], index=sell.index), pd.Series(exits[C.SHORT], index=cover.index)
+    signals = (entries[C.BUY], exits[C.BUY], entries[C.SHORT], exits[C.SHORT])
+    return [pd.Series(signal, index=rep.data.index) for signal in signals], stop_exits
 
 def generate_trade_signals(rep):
     """
@@ -87,6 +119,7 @@ def generate_trade_signals(rep):
 
     Output:
         - all_merged: DataFrame containing all long and short merged positions
+        - stop_exits: list of StopExit
     """
     
     buy_cond = _find_signals(rep.all_cond[C.BUY])
@@ -100,31 +133,34 @@ def generate_trade_signals(rep):
     _short_shift = short_cond.shift(Settings.short_delay)
     _cover_shift = cover_cond.shift(Settings.cover_delay)
 
-    sell = _sell_shift == 1
-    cover = _cover_shift == 1
+    buy, sell = _buy_shift == 1, _sell_shift == 1
+    short, cover = _short_shift == 1, _cover_shift == 1
+    stop_exits = []
     if rep.stops:
-        sell, cover = _add_stop_exits(rep, _buy_shift == 1, sell, _short_shift == 1, cover)
+        (buy, sell, short, cover), stop_exits = _apply_stops(rep, buy, sell, short, cover)
     # an entry cancelled by its own exit on the same bar must not close the other side
-    buy = (_buy_shift == 1) & ~sell
-    short = (_short_shift == 1) & ~cover
+    buy = buy & ~sell
+    short = short & ~cover
 
     long_df = _merge_signals([sell | short, buy], [C.SELL, C.BUY], rep, C.LONG)
     short_df = _merge_signals([cover | buy, short], [C.COVER, C.SHORT], rep, C.SHORT)
 
     all_merged = pd.concat([long_df, short_df], axis=1)
     all_merged.index.name = "Date"
-    return all_merged
+    return all_merged, stop_exits
 
-def match_trans_prices(rep, all_merged):
+def match_trans_prices(rep, all_merged, stop_exits):
     """
     Looks up transaction price for current asset
 
     Inputs:
         - rep: Repeater holding asset data
         - all_merged: DataFrame containing all long and short trade signals
+        - stop_exits: list of StopExit. These fill at their own price
 
     Output:
-        Returns a dictionary with 'buy_price', 'sell_price', 'short_price', 'cover_price'
+        Returns a dictionary with 'buy_price', 'sell_price', 'short_price', 'cover_price', and
+        'late_exit': C.LONG or C.SHORT on bars where that position closes after the entries
     """
     buy_index = all_merged[all_merged[C.LONG]==C.BUY].index
     sell_index = all_merged[all_merged[C.LONG]==C.SELL].index
@@ -136,6 +172,27 @@ def match_trans_prices(rep, all_merged):
     short_price = rep.data[Settings.short_on][short_index]
     cover_price = rep.data[Settings.cover_on][cover_index]
 
+    if stop_exits:
+        dates = rep.data.index
+        def add(prices, new):
+            new = pd.Series(new, dtype=float)
+            return pd.concat([prices.drop(new.index, errors="ignore"), new]).sort_index().rename_axis(dates.name)
+
+        def fills(side):
+            return {dates[s.bar]: s.price for s in stop_exits if s.side == side}
+
+        def same_bar_entries(side, column):
+            bars = [s.bar for s in stop_exits if s.side == side and s.same_bar]
+            return rep.data[column].iloc[bars]
+
+        sell_price = add(sell_price, fills(C.BUY))
+        cover_price = add(cover_price, fills(C.SHORT))
+        buy_price = add(buy_price, same_bar_entries(C.BUY, Settings.buy_on))
+        short_price = add(short_price, same_bar_entries(C.SHORT, Settings.short_on))
+
+    late_exit = pd.Series({rep.data.index[s.bar]: C.LONG if s.side == C.BUY else C.SHORT
+                           for s in stop_exits if s.late}, dtype=object, name=rep.name)
+
     buy_price.name = rep.name
     sell_price.name = rep.name
     short_price.name = rep.name
@@ -145,7 +202,8 @@ def match_trans_prices(rep, all_merged):
         "buy_price": buy_price,
         "sell_price": sell_price,
         "short_price": short_price,
-        "cover_price": cover_price
+        "cover_price": cover_price,
+        "late_exit": late_exit
     }
 
 @dataclass
@@ -157,6 +215,7 @@ class AggTransPrice:
     sell_price: pd.DataFrame = field(default_factory=pd.DataFrame)
     short_price: pd.DataFrame = field(default_factory=pd.DataFrame)
     cover_price: pd.DataFrame = field(default_factory=pd.DataFrame)
+    late_exit: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 def match_entry_ranks(rep, rank, trans_prices_dict):
     """
@@ -249,6 +308,7 @@ class SingleAssetResult:
     sell_price: pd.DataFrame = field(default_factory=pd.DataFrame)
     short_price: pd.DataFrame = field(default_factory=pd.DataFrame)
     cover_price: pd.DataFrame = field(default_factory=pd.DataFrame)
+    late_exit: pd.DataFrame = field(default_factory=pd.DataFrame)
     price_fluctuation_dollar: pd.DataFrame = field(default_factory=pd.DataFrame)
     close: pd.DataFrame = field(default_factory=pd.DataFrame)
     trades: pd.DataFrame = field(default_factory=pd.DataFrame)
@@ -288,9 +348,9 @@ class Cond:
         Exits a position when price moves against it by stop_length.
 
         The stop is set at the close of the entry signal bar, minus stop_length for longs and
-        plus stop_length for shorts. It is hit when a later Low (High for shorts) goes past it.
-        The exit then fills like any other sell or cover, using Settings.sell_on/cover_on and
-        the matching delay, not at the stop level. Can be called more than once.
+        plus stop_length for shorts. It is hit when a later Low (High for shorts) reaches it.
+        The exit fills on that bar at the stop price, or at the open if the bar opens past it.
+        Settings.sell_on/cover_on and the exit delays don't apply. Can be called more than once.
 
         Inputs:
             - buy_or_short: C.BUY or C.SHORT
