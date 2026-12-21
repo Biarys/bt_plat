@@ -53,9 +53,9 @@ All 12 are exported and compared in `test_multicharts.py`. A tick means they mat
       first runs short, in July 1984.
 - [x] **10. Portfolio, ranked.** Run 9, but the stock with the highest close / close 20 bars ago
       goes first. Use the value from the signal bar.
-- [ ] **11. Mixed timing.** SMA cross, entries at the next open, exits at the close of the signal
+- [x] **11. Mixed timing.** SMA cross, entries at the next open, exits at the close of the signal
       bar. Long only, because a reversal can't do both.
-      Fails: the backtester drops the 59 trades that open and close on the same day.
+      59 of the trades open and close on the same day.
 - [x] **12. Two stops.** Run 3 with a fixed stop at 2 x ATR and a trailing stop at 3 x ATR
       together. The closer one has to trigger first.
 

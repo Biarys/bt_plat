@@ -107,8 +107,8 @@ class PandasEngine(Engine):
             rep = Repeater(current_asset, name, local_cond.all_, local_cond.stops)
 
             # find trade_signals and trans_prices for an asset
-            all_merged, stop_exits = generate_trade_signals(rep)
-            trans_prices_dict = match_trans_prices(rep, all_merged, stop_exits)
+            all_merged, bar_exits = generate_trade_signals(rep)
+            trans_prices_dict = match_trans_prices(rep, all_merged, bar_exits)
             trades_dict = generate_trades(rep, all_merged, trans_prices_dict)
 
             res = SingleAssetResult(
