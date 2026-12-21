@@ -1,5 +1,5 @@
 """
-Checks portfolio sizing, cash and equity on the real data in stock_data.
+Checks portfolio sizing, cash and equity on the real data in Tests/AmiBroker/data.
 
 Expected equity and cash are rebuilt from the trade list and close prices alone, so they do
 not share any code with Backtest/portfolio.py. Trade dates, prices and final profit are
@@ -22,6 +22,7 @@ from Backtest.data_reader import ReaderFactory
 from Backtest.indicators import SMA
 from Backtest.settings import Settings
 
+DATA = os.path.join("Tests", "AmiBroker", "data")
 STOCKS = ["AA", "AAPL", "DDD", "DY", "JPM", "T"]
 CLOSE_FILLS = {}
 NEXT_OPEN_FILLS = {
@@ -101,7 +102,7 @@ class CustomSize(Reversal):
 
 
 def data_path(stock=None):
-    return os.path.join("stock_data", stock + ".csv") if stock else "stock_data"
+    return os.path.join(DATA, stock + ".csv") if stock else DATA
 
 
 def load_closes(stocks):
@@ -112,7 +113,7 @@ def load_closes(stocks):
 
 def load_baseline(folder, stock):
     prefix = "baseline_short_sma" if folder == "Short" else "baseline_sma"
-    return pd.read_excel(f"Tests/{folder}/{prefix}_5_25_{stock}.xlsx", sheet_name="Tests")
+    return pd.read_excel(f"Tests/AmiBroker/trades/{folder}/{prefix}_5_25_{stock}.xlsx", sheet_name="Tests")
 
 
 def rebuild_from_trades(trades, closes, start_amount):

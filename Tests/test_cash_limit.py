@@ -1,5 +1,5 @@
 """
-Checks the cash limit and entry ranking on the real data in stock_data.
+Checks the cash limit and entry ranking on the real data in Tests/AmiBroker/data.
 
 Expected sizes are worked out from trade dates, prices and csv closes, so they do not share any
 code with Backtest/portfolio.py.

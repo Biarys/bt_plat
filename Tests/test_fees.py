@@ -1,5 +1,5 @@
 """
-Checks commissions on the real data in stock_data.
+Checks commissions on the real data in Tests/AmiBroker/data.
 
 Expected values are rebuilt from the trade list and csv closes, with the commission worked out
 here, so they do not share any code with Backtest/portfolio.py or Backtest/results.py.

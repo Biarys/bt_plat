@@ -129,11 +129,11 @@ class TestRefactoredSMA(unittest.TestCase):
         for test in test_cases:
             for name in self.stock_list:
                 with self.subTest(f"{test['type']} strategy for {name}"):
-                    baseline_path = os.path.join(self.path, f"Tests/{test['folder']}/baseline_sma_5_25_{name}.xlsx")
+                    baseline_path = os.path.join(self.path, f"Tests/AmiBroker/trades/{test['folder']}/baseline_sma_5_25_{name}.xlsx")
                     if test['type'] == 'Short':
-                        baseline_path = os.path.join(self.path, f"Tests/{test['folder']}/baseline_short_sma_5_25_{name}.xlsx")
+                        baseline_path = os.path.join(self.path, f"Tests/AmiBroker/trades/{test['folder']}/baseline_short_sma_5_25_{name}.xlsx")
 
-                    data_path = os.path.join(self.path, f"stock_data/{name}.csv")
+                    data_path = os.path.join(self.path, f"Tests/AmiBroker/data/{name}.csv")
                     
                     baseline, result = run_strategy_test(test["strategy"], baseline_path, data_path, is_portfolio=False)
                     self.compare_dfs(baseline, result)
@@ -146,8 +146,8 @@ class TestRefactoredSMA(unittest.TestCase):
 
         for test in test_cases:
             with self.subTest(f"Portfolio {test['type']} strategy"):
-                baseline_path = os.path.join(self.path, f"Tests/{test['folder']}/{test['file']}")
-                data_path = os.path.join(self.path, "stock_data")
+                baseline_path = os.path.join(self.path, f"Tests/AmiBroker/trades/{test['folder']}/{test['file']}")
+                data_path = os.path.join(self.path, "Tests/AmiBroker/data")
                 
                 baseline, result = run_strategy_test(test["strategy"], baseline_path, data_path, is_portfolio=True)
                 self.compare_dfs(baseline, result)

@@ -1,5 +1,5 @@
 """
-Checks that no trade uses prices from its own future, on the real data in stock_data.
+Checks that no trade uses prices from its own future, on the real data in Tests/AmiBroker/data.
 
 Each strategy runs on all the data and then on data that ends earlier. Everything up to the
 earlier end has to be the same. Data is cut on days with trades, because a rule that looks one

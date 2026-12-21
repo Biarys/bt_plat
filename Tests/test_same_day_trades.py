@@ -1,6 +1,6 @@
 """
 Checks trades that open and close on the same day: in at the open, out at the close on a rule.
-Uses the real data in stock_data. The expected trades are worked out here, one bar at a time.
+Uses the real data in Tests/AmiBroker/data. The expected trades are worked out here, one bar at a time.
 
 Run from the repo root:
     python -m unittest Tests.test_same_day_trades

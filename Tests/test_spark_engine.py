@@ -1,6 +1,6 @@
 """
 Checks that the Spark engine gives the same result as the pandas engine on the real data in
-stock_data. Needs Java.
+Tests/AmiBroker/data. Needs Java.
 
 Run from the repo root:
     python -m unittest Tests.test_spark_engine

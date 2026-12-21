@@ -1,5 +1,5 @@
 """
-Checks stops and ATR on the real data in stock_data.
+Checks stops and ATR on the real data in Tests/AmiBroker/data.
 
 Expected trades are found by jumping from each entry to its first exit, straight from the csv
 prices, so they do not share any code with Backtest/processing.py.
@@ -24,6 +24,7 @@ from Backtest.settings import Settings
 from Tests import test_cash_limit
 from Tests import test_portfolio_accounting as accounting
 
+DATA = accounting.DATA
 STOCKS = ["AA", "AAPL", "DDD", "DY", "JPM", "T"]
 CLOSE_FILLS = {}
 NEXT_OPEN_FILLS = {
@@ -90,7 +91,7 @@ class TwoDollarStop(bt.Backtest):
 
 
 def read_prices(stock):
-    return pd.read_csv(os.path.join("stock_data", stock + ".csv"), index_col="Date",
+    return pd.read_csv(os.path.join(DATA, stock + ".csv"), index_col="Date",
                        parse_dates=True)
 
 
@@ -206,7 +207,7 @@ class StopsTestCase(unittest.TestCase):
             with self.subTest(stock):
                 data = read_prices(stock)
                 result = strategy("stops")
-                result.run(ReaderFactory("csv_file", os.path.join("stock_data", stock + ".csv")))
+                result.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
                 trades = result.trade_list
                 actual = sorted(zip(trades["Date_entry"], trades["Direction"], trades["Date_exit"],
                                     trades["Entry_price"], trades["Exit_price"]))
@@ -263,7 +264,7 @@ class TestStops(StopsTestCase):
 
     def test_aapl_stops_by_hand(self):
         """2 dollar stops, sold or bought back in the bar at the end of each row."""
-        path = os.path.join("stock_data", "AAPL.csv")
+        path = os.path.join(DATA, "AAPL.csv")
         for side, entry_date, entry, exit_date, leave in (
             # bar 47.22 47.38 46.50 46.56: the low goes below 46.55
             (C.BUY, "2011-05-18", 48.55, "2011-06-10", 46.55),
@@ -284,7 +285,7 @@ class TestStops(StopsTestCase):
     def test_trail_must_be_true_or_false(self):
         strategy = type("Case", (Stops,), {"trails": ("false",)})("stops")
         with self.assertRaises(TypeError):
-            strategy.run(ReaderFactory("csv_file", os.path.join("stock_data", "AAPL.csv")))
+            strategy.run(ReaderFactory("csv_file", os.path.join(DATA, "AAPL.csv")))
 
 
 class CrossingWithStops(test_cash_limit.Crossing):
@@ -303,7 +304,7 @@ class TestStopsInPortfolio(StopsTestCase):
         for key, value in settings.items():
             setattr(Settings, key, value)
         result = strategy("stops")
-        result.run(ReaderFactory("csv_files", "stock_data"))
+        result.run(ReaderFactory("csv_files", DATA))
         return result
 
     def check_equity_and_cash(self, strategy, fills):

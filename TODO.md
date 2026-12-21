@@ -83,9 +83,9 @@ earlier items unblock or de-risk later ones.
 - [ ] **Persistence layer**: wire `database_stuff.py` into the actual pipeline; run registry
       keyed by strategy + config hash.
 - [x] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
-      tested on the real data in `stock_data`, next to the Excel baselines
-      (`Tests/{Long,Short,Both}`). So are the cash limit and ranking, including that cash never
-      goes negative without shorts. So are commissions, which are 0 in the baselines.
+      tested on the real data in `Tests/AmiBroker/data`, next to the Excel baselines
+      (`Tests/AmiBroker/trades/{Long,Short,Both}`). So are the cash limit and ranking, including
+      that cash never goes negative without shorts. So are commissions, which are 0 in the baselines.
 
 ## Charting feature
 

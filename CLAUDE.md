@@ -28,7 +28,7 @@ from Backtest.data_reader import ReaderFactory
 from main import StrategySMALong
 
 Settings.read_from = "csv_files"                 # hdf | csv_file | csv_files | at
-Settings.read_from_csv_path = "stock_data"
+Settings.read_from_csv_path = "Tests/AmiBroker/data"
 s = StrategySMALong("MyRun")
 s.run(ReaderFactory(Settings.read_from, Settings.read_from_csv_path))
 print(s.trade_list)
@@ -146,6 +146,7 @@ to IB contract fields.
   A strategy that never buys leaves that frame empty and trips the assert (flagged as a TODO
   in the code).
 - **Python 3.12+** is required by the pinned pandas 3.1.2 / numpy 2.5.5.
-- Tests validate against Excel baselines under `Tests/{Long,Short,Both}` exported from
-  AmiBroker-style results; `Tests/Unused` holds retired baselines. Any change to signal timing,
-  fill price, or position sizing will show up as a full-trade-list diff printed by `compdf`.
+- Tests validate against Excel baselines under `Tests/AmiBroker/trades/{Long,Short,Both}` exported
+  from AmiBroker-style results; `Tests/AmiBroker/trades/Unused` holds retired baselines. The price
+  files they use are in `Tests/AmiBroker/data`. Any change to signal timing, fill price, or position
+  sizing will show up as a full-trade-list diff printed by `compdf`.

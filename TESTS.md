@@ -109,6 +109,6 @@ To do:
 - [ ] **Data readers:** HDF, and `prepare_data` for live trading, which drops the unfinished candle.
 - [ ] **Strategy with no trades:** gives an empty trade list instead of an error.
 - [ ] **Splits and dividends**, once they are adjusted for. Needs data with known splits, which
-      `stock_data` doesn't mark.
+      `Tests/AmiBroker/data` doesn't mark.
 - [ ] **Refactoring:** results stay the same after settings per run, the result object and the
       faster portfolio loop. The tests above cover this if they all still pass.
