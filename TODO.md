@@ -18,8 +18,8 @@ earlier items unblock or de-risk later ones.
 - [ ] **`buy_on`/`sell_on`/etc. + `*_delay` can express look-ahead.** E.g. `buy_on="Open"`
       with `buy_delay=0` fills at the open of the same bar whose close generated the signal.
       Needs one modeled "execution timing" concept instead of two independent knobs.
-- [ ] **No fees, slippage, or spread anywhere.** `Portfolio.fees` is initialized
-      ([Backtest/portfolio.py:27](Backtest/portfolio.py#L27)) and never touched.
+- [ ] **No slippage or spread.** Commission is done: `Settings.commission_per_share`,
+      `commission_pct` and `commission_min`, charged on every entry and exit, 0 by default.
 - [ ] **No split/dividend adjustment** on raw OHLCV data - a split reads as a fake price crash.
 - [x] **Two independent computations of portfolio value** (`self.value` maintained in the bar
       loop vs. `_generate_equity_curve` recomputing from weights × fluctuation) with nothing
@@ -71,7 +71,8 @@ earlier items unblock or de-risk later ones.
 - [ ] **Stats/results module**: CAGR, Sharpe/Sortino, max drawdown + duration, exposure, win
       rate, profit factor, MAE/MFE, monthly returns table, benchmark comparison. Biggest
       functional gap - `database_stuff.py` has the schema commented out already.
-- [ ] **Cost model**: per-share/bps commission, spread, short borrow, interest on idle cash.
+- [ ] **Cost model**: spread, short borrow, interest on idle cash, maximum commission per order.
+      Per-share, percentage and minimum commission are done.
 - [ ] **Margin**: every long is paid in full today. With borrowed money, losses on open longs
       also have to reduce what can be spent, next to `Portfolio._open_short_losses`. Belongs with
       the forced close in Tier 0.
@@ -84,7 +85,7 @@ earlier items unblock or de-risk later ones.
 - [x] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
       tested on the real data in `stock_data`, next to the Excel baselines
       (`Tests/{Long,Short,Both}`). So are the cash limit and ranking, including that cash never
-      goes negative without shorts. Fees will change the baselines.
+      goes negative without shorts. So are commissions, which are 0 in the baselines.
 
 ## Charting feature
 

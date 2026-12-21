@@ -3,6 +3,7 @@ import pandas as pd
 import logging
 
 from Backtest import constants as C
+from Backtest.utils import _commission
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +68,23 @@ def build_trade_list(trades, idx, keys, weights, start_amount, last_dates) -> pd
         -trade_list[C.DOLLAR_PROFIT],
     )
 
+    # commission for the entry, and for the exit if there was one. Profit is after commission
+    fees = _commission(trade_list[C.WEIGHT], trade_list[C.ENTRY_PRICE]) + np.where(
+        trade_list[C.DATE_EXIT] == "Open",
+        0,
+        _commission(trade_list[C.WEIGHT], trade_list[C.EXIT_PRICE]),
+    )
+    trade_list[C.DOLLAR_PROFIT] -= fees
+
     # % profit
     trade_list[C.PCT_PROFIT] = np.where(
         trade_list[C.DIRECTION] == C.LONG,
         trade_list[C.PCT_CHANGE],
         -trade_list[C.PCT_CHANGE],
     )
+    # trades that were skipped have no size and no commission
+    entry_value = trade_list[C.WEIGHT] * trade_list[C.ENTRY_PRICE]
+    trade_list[C.PCT_PROFIT] -= np.where(fees > 0, fees / entry_value.where(entry_value > 0, 1), 0)
 
     cum_profit = trade_list[C.DOLLAR_PROFIT].cumsum()
     trade_list[C.CUM_PROFIT] = cum_profit
@@ -85,5 +97,6 @@ def build_trade_list(trades, idx, keys, weights, start_amount, last_dates) -> pd
     exit_dt = pd.to_datetime(trade_list[C.DATE_EXIT], errors="coerce")
     exit_dt = exit_dt.fillna(trade_list[C.SYMBOL].map(last_dates))
     trade_list[C.TRADE_DURATION] = exit_dt - trade_list[C.DATE_ENTRY]
+    trade_list[C.FEES] = fees
 
     return trade_list

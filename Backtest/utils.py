@@ -1,5 +1,12 @@
 import pandas as pd
 import numpy as np
+from Backtest.settings import Settings
+
+def _commission(shares, price):
+    """Commission for one order per element of shares, long or short. No shares, no commission."""
+    shares = np.abs(shares)
+    fee = shares * Settings.commission_per_share + shares * price * Settings.commission_pct
+    return np.where(shares > 0, np.maximum(fee, Settings.commission_min), 0.0)
 
 def _roll_prev_value(df, current_bar, prev_bar):
     # might wanna return, just to be sure?

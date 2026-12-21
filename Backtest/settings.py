@@ -27,6 +27,13 @@ class Settings:
     position_size_type = "pct"
     position_size_value = 0.1 # placeholder, will be used for "share" or "amount"
 
+    # commission per order, charged on every entry and every exit:
+    # max(commission_min, shares * commission_per_share + order value * commission_pct)
+    # for a fixed amount per order, set only commission_min
+    commission_per_share = 0
+    commission_pct = 0 # 0.001 is 0.1%
+    commission_min = 0
+
     generate_ranks = False
     rank_file_name = "rank.csv"
     order_ranks_desc = False

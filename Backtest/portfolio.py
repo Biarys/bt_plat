@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import logging
 from Backtest.settings import Settings
-from Backtest.utils import _find_affected_assets, _roll_prev_value_np
+from Backtest.utils import _commission, _find_affected_assets, _roll_prev_value_np
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,7 @@ class Portfolio:
     - avail_amount:  cash not tied up in positions. An entry, long or short, sets aside its
                      entry value; the exit returns that value plus the trade's profit.
                      Short sale proceeds are never counted as available.
+    - fees:          commission paid on each bar, already taken out of avail_amount
     - weights:       shares held (time x assets), negative for shorts
     """
     def __init__(self, close, idx, keys):
@@ -24,7 +25,7 @@ class Portfolio:
         self.avail_amount[0] = Settings.start_amount
         self.profit = pd.DataFrame()
         self.invested = pd.DataFrame()
-        self.fees = pd.DataFrame()
+        self.fees = np.zeros(len(idx))
         self.cap_used = pd.DataFrame()
         self.equity_curve = pd.DataFrame()
         self.start_amount = Settings.start_amount
@@ -84,8 +85,8 @@ class Portfolio:
     def _open_positions(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank):
         """
         Opens this bar's longs and shorts, highest rank first. An entry that costs more than the
-        amount left is sized again from the equity left after today's exits, and skipped if it
-        still doesn't fit. A later one can still open if it fits.
+        amount left, commission included, is sized again from the equity left after today's exits
+        so that the commission fits too, and skipped if it still doesn't fit. A later one can still open if it fits.
         """
         # entries are sized from the previous close's equity. Today's exits may have left less
         prev_close = self.close.values[max(current_bar_int - 1, 0)]
@@ -105,7 +106,8 @@ class Portfolio:
                 continue
             shares, affected_assets = self._position_sizer(to_invest, trans_prices, current_bar, agg_custom_stop)
             price = trans_prices.loc[current_bar, affected_assets].values
-            fallback, _ = self._position_sizer(reduced, trans_prices, current_bar, agg_custom_stop)
+            fallback, _ = self._position_sizer(
+                reduced, trans_prices, current_bar, agg_custom_stop, include_fees=True)
             # a fixed share size is one number for all assets
             shares, fallback = np.broadcast_to(shares, price.shape), np.broadcast_to(fallback, price.shape)
             entries += zip(np.flatnonzero(affected_assets), [side] * len(price), shares, fallback, price)
@@ -115,16 +117,18 @@ class Portfolio:
 
         avail_amount = self.avail_amount[current_bar_int] - self._open_short_losses(current_bar_int)
         for asset, side, shares, fallback, price in entries:
-            # a 100% reversal that lost money today can't afford yesterday's size
-            if shares * price > avail_amount:
+            # a 100% entry has no room for commission, or for what its own reversal lost today
+            if shares * price + _commission(shares, price) > avail_amount:
                 shares = fallback
-            cost = shares * price
+            fee = _commission(shares, price)
+            cost = shares * price + fee
             if cost > avail_amount:
                 continue
             self.weights[current_bar_int][asset] = side * shares
             self.entry_price[asset] = price
             avail_amount -= cost
             self.avail_amount[current_bar_int] -= cost
+            self.fees[current_bar_int] += fee
 
     def _open_short_losses(self, current_bar_int):
         """
@@ -142,49 +146,41 @@ class Portfolio:
         affected_assets = _find_affected_assets(trans_prices, current_bar)
         price = trans_prices.loc[current_bar, affected_assets].values
 
+        shares = self.weights[current_bar_int][affected_assets]
+        fee = _commission(shares, price).sum()
         self.avail_amount[current_bar_int] += self._position_value(
-            self.weights[current_bar_int][affected_assets], price, self.entry_price[affected_assets])
+            shares, price, self.entry_price[affected_assets]) - fee
+        self.fees[current_bar_int] += fee
         self.weights[current_bar_int][affected_assets] = 0
 
-    def _position_sizer(self, port_value, trans_prices, current_bar, agg_custom_stop):
-        if Settings.position_size_type == "pct":
-            # $ amount
-            to_invest = port_value * Settings.pct_invest
-
-            affected_assets = _find_affected_assets(trans_prices, current_bar)
-
-            # find current bar, affected assets
-            # allocate shares to all assets = invested amount/buy price
-            rounded_weights = to_invest / trans_prices.loc[
-                current_bar, affected_assets]
-            rounded_weights = rounded_weights.mul(
-                10**Settings.round_to_decimals).apply(np.floor).div(
-                    10**Settings.round_to_decimals)
-
-            return rounded_weights, affected_assets
-
-        elif Settings.position_size_type == "share":
-            affected_assets = _find_affected_assets(trans_prices, current_bar)
+    def _position_sizer(self, port_value, trans_prices, current_bar, agg_custom_stop, include_fees=False):
+        """
+        Returns shares per affected asset and the mask of affected assets. With include_fees the
+        amount to invest has to cover the entry commission too. A fixed share size never changes.
+        """
+        affected_assets = _find_affected_assets(trans_prices, current_bar)
+        if Settings.position_size_type == "share":
             return Settings.position_size_value, affected_assets
 
+        # $ amount
+        if Settings.position_size_type == "pct":
+            to_invest = port_value * Settings.pct_invest
         elif Settings.position_size_type == "amount":
             to_invest = Settings.position_size_value
-            affected_assets = _find_affected_assets(trans_prices, current_bar)
-            rounded_weights = to_invest / trans_prices.loc[
-                current_bar, affected_assets]
-            rounded_weights = rounded_weights.mul(
-                10**Settings.round_to_decimals).apply(np.floor).div(
-                    10**Settings.round_to_decimals)
-            return rounded_weights, affected_assets
-
         elif Settings.position_size_type == "custom":
-            affected_assets = _find_affected_assets(trans_prices, current_bar)
             to_invest = agg_custom_stop.loc[current_bar, affected_assets] * port_value
-            rounded_weights = to_invest / trans_prices.loc[current_bar, affected_assets]
-            rounded_weights = rounded_weights.mul(
-                10**Settings.round_to_decimals).apply(np.floor).div(
-                    10**Settings.round_to_decimals)
-            return rounded_weights, affected_assets
+
+        price = trans_prices.loc[current_bar, affected_assets]
+        shares = to_invest / price
+        if include_fees:
+            # the commission is the larger of two amounts, so there has to be room for both
+            with_minimum = (to_invest - Settings.commission_min) / price
+            with_rate = to_invest / (price * (1 + Settings.commission_pct) + Settings.commission_per_share)
+            shares = np.minimum(with_minimum, with_rate).clip(lower=0)
+
+        rounded = shares.mul(10**Settings.round_to_decimals).apply(np.floor).div(
+            10**Settings.round_to_decimals)
+        return rounded, affected_assets
 
     def _generate_equity_curve(self):
         logger.info("Generating equity curve")
