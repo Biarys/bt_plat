@@ -1,0 +1,72 @@
+Section,Name,All,Long,Short
+Portfolio Performance Summary,Net Profit,1935.6,20567.26,-18631.66
+Portfolio Performance Summary,Gross Profit,105547.21,66443.31,39103.9
+Portfolio Performance Summary,Gross Loss,-103611.61,-45876.05,-57735.56
+Portfolio Performance Summary,Account Size Required,18458.08,8057.34,22194.52
+Portfolio Performance Summary,Return on Account,0.1048646446,2.552611656,-0.8394711848
+Portfolio Performance Summary,Return on Initial Capital,0.19356,2.056726,-1.863166
+Portfolio Performance Summary,Profit Factor,1.018681304,1.448322382,-0.6772931621
+Portfolio Performance Summary,Slippage Paid,0,0,0
+Portfolio Performance Summary,Commission Paid,0,0,0
+Portfolio Performance Summary,Open Net Profit,64.0,158.68,-94.68
+Portfolio Performance Summary,Total # of Trades,3089,1544,1545
+Portfolio Performance Summary,Percent Profitable,0.3311751376,0.3737046632,0.2886731392
+Portfolio Performance Summary,Select Net Profit,-3727.21,,
+Portfolio Performance Summary,Adjusted Net Profit,-3685.253167,,
+Portfolio Performance Summary,Max Portfolio Drawdown,-6352.13,,
+Portfolio Performance Summary,Max Portfolio Drawdown (%),-0.4133936879,,
+Portfolio Performance Summary,Max Portfolio Close To Close Drawdown,-5992.3,,
+Portfolio Performance Summary,Max Portfolio Close To Close Drawdown (%),-0.407166732,,
+Portfolio Performance Summary,Return on Max Portfolio Drawdown,0.3047166856,,
+Portfolio Performance Summary,Annual Rate of Return,0.003451029484,,
+Portfolio Performance Ratios,Upside Potential Ratio,26.70515997,,
+Portfolio Performance Ratios,Sharpe Ratio,0.02320116927,,
+Portfolio Performance Ratios,Annualized Sharpe Ratio,0.08037120795,,
+Portfolio Performance Ratios,Sortino Ratio,-0.06724870841,,
+Portfolio Performance Ratios,Fouse Ratio,-0.0002414152703,,
+Portfolio Performance Ratios,Calmar Ratio,0.05239192863,,
+Portfolio Performance Ratios,Sterling Ratio,0.00199515197,,
+Portfolio Performance Ratios,RINA Index,-72.74465979,,
+Portfolio Performance Ratios,Portfolio Net Profit as % of Largest loss,3.851557059,,
+Portfolio Performance Ratios,Portfolio Net Profit as % of Max Trade Drawdown,3.390970726,,
+Portfolio Performance Ratios,Portfolio Net Profit as % of Max Portfolio Drawdown,0.3047166856,,
+Portfolio Performance Ratios,Select Net Profit as % of Largest loss,-7.416595364,,
+Portfolio Performance Ratios,Select Net Profit as % of Max Trade Drawdown,-6.529685885,,
+Portfolio Performance Ratios,Select Net Profit as % of Max Strategy Drawdown,-0.5867653842,,
+Portfolio Performance Ratios,Adj Net Profit as % of Largest loss,-7.333107487,,
+Portfolio Performance Ratios,Adj Net Profit as % of Max Trade Drawdown,-6.45618186,,
+Portfolio Performance Ratios,Adj Net Profit as % of Max Strategy Drawdown,-0.5801602246,,
+Portfolio Time Analysis,Trading Period,"56 Yrs, 2 Mths, 28 Dys",,
+Portfolio Time Analysis,Time in the Market,"56 Yrs, 1 Mth, 26 Dys",,
+Portfolio Time Analysis,Percent in the Market,0.9984379576,,
+Portfolio Time Analysis,Longest flat period,,,
+Portfolio Time Analysis,Max Run-up Date,2021-05-10,,
+Portfolio Time Analysis,Max Portfolio Drawdown Date,2025-08-20,,
+Portfolio Time Analysis,Max Close To Close Drawdown Date,2025-08-21,,
+Total Trade Analysis,Total # of Trades,3089,1544,1545
+Total Trade Analysis,Total # of Open Trades,6,3,3
+Total Trade Analysis,Number Winning Trades,1023,577,446
+Total Trade Analysis,Number Losing Trades,1993,929,1064
+Total Trade Analysis,Percent Profitable,0.3311751376,0.3737046632,0.2886731392
+Total Trade Analysis,Avg Trade (win & loss),0.6266105536,13.32076425,-12.05932686
+Total Trade Analysis,Average Winning Trade,103.1742033,115.1530503,87.67690583
+Total Trade Analysis,Average Losing Trade,-51.98776217,-49.38218515,-54.26274436
+Total Trade Analysis,Ratio Avg Win / Avg Loss,1.984586353,2.331874337,1.615784584
+Settings,Strategy#1,Strategy 1,,
+Settings,Script,tests3,,
+Settings,RunNo,8,,
+Settings,StartCash,10000,,
+Settings,PriSign,1,,
+Settings,HistoryBars,1,,
+Settings,Portfolio Currency,USD,,
+Settings,Display Currency as,$,,
+Settings,Initial Capital,10000,,
+Settings,Start Date,1970-02-06,,
+Settings,End Date,2026-02-06,,
+Settings,# of Symbols,6,,
+Settings,Interest Rate,0,,
+Settings,Minimum Acceptable Rate of Return,0.02,,
+Settings,Degree of Risk Aversion of the Investor,Conservative,,
+Settings,Number of Standard Deviations,1,,
+Settings,Portfolio Calculation Mode,Backtesting,,
+Settings,Export Time,2026-12-21 05:58:00,,

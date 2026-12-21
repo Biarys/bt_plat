@@ -91,7 +91,7 @@ every trade.
 - [x] **14. Statistics.** Exported: the full reports of runs 1, 7 and 8 have Sharpe, Sortino, max
       drawdown, time in the market, win rate, profit factor and monthly results. Run-up and drawdown
       in their trade lists are MFE and MAE. Interest rate is 0, minimum acceptable return 2%.
-      Still to find out: whether Sharpe uses daily or monthly returns.
+      Saved in `Tests/MultiCharts/reports` for runs 1, 7 (AAPL) and 8, see below.
 - [x] **15. Margin.** Exported for DY and JPM. Run 2, long only, with 200% of equity per trade and
       margin 50%. Allow 2 shares of difference for JPM: MultiCharts bought one share less on
       1970-11-13, when the money was exactly enough, and later sizes follow from that.
@@ -104,6 +104,27 @@ every trade.
       file, which has to be imported into both programs.
 - [x] **19. Account runs out.** Exported for DY. One short with 100% of equity, never closed.
       MultiCharts doesn't force it closed, so a forced close needs our own rule and our own test.
+
+### Report files for run 14
+
+`Tests/MultiCharts/reports/<run>_<name>.csv`, copied from the Excel reports:
+
+| Name | Content |
+|---|---|
+| `statistics` | Net profit, drawdown, Sharpe, Sortino, win rate and so on, plus the settings |
+| `daily` | Profit per weekday, including open trades. Add it up to get the equity curve |
+| `monthly`, `annual` | Profit, profit factor and number of trades per period |
+| `calendar_month` | The same for all Januaries, all Februaries and so on |
+| `symbols` | Statistics per stock |
+| `trades` | The trade list with run-up (MFE) and drawdown (MAE) |
+
+- **Sharpe:** average monthly % gain / its sample standard deviation, no interest rate taken off.
+  Annualized is that times the square root of 12. Matches all three runs.
+- **Sortino:** formula not found yet.
+- **Drawdown:** larger than the daily files give, up to 8% in dollars.
+- **Profit factor:** has a minus sign when the result is a loss. Ignore the sign.
+- **Net profit:** leaves out trades still open at the end. The daily, monthly and annual files
+  include them.
 
 ## What MultiCharts does
 

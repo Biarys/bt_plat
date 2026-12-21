@@ -1,0 +1,71 @@
+Section,Name,All,Long,Short
+Portfolio Performance Summary,Net Profit,106.8,5056.5,-4949.7
+Portfolio Performance Summary,Gross Profit,28290.5,18105.2,10185.3
+Portfolio Performance Summary,Gross Loss,-28183.7,-13048.7,-15135
+Portfolio Performance Summary,Account Size Required,5984.0,2956.4,6283.9
+Portfolio Performance Summary,Return on Account,0.01784759358,1.710357191,-0.7876796257
+Portfolio Performance Summary,Return on Initial Capital,0.01068,0.50565,-0.49497
+Portfolio Performance Summary,Profit Factor,1.003789424,1.387509867,-0.67296333
+Portfolio Performance Summary,Slippage Paid,0,0,0
+Portfolio Performance Summary,Commission Paid,0,0,0
+Portfolio Performance Summary,Open Net Profit,419.4,442.9,-23.5
+Portfolio Performance Summary,Total # of Trades,3090,1544,1546
+Portfolio Performance Summary,Percent Profitable,0.3281553398,0.3769430052,0.2794307891
+Portfolio Performance Summary,Select Net Profit,274.4,,
+Portfolio Performance Summary,Adjusted Net Profit,-1409.01655,,
+Portfolio Performance Summary,Max Portfolio Drawdown,-1881.4,,
+Portfolio Performance Summary,Max Portfolio Drawdown (%),-0.1714931591,,
+Portfolio Performance Summary,Max Portfolio Close To Close Drawdown,-1820.4,,
+Portfolio Performance Summary,Max Portfolio Close To Close Drawdown (%),-0.1704031677,,
+Portfolio Performance Summary,Return on Max Portfolio Drawdown,0.05676623791,,
+Portfolio Performance Summary,Annual Rate of Return,0.0001904163819,,
+Portfolio Performance Ratios,Upside Potential Ratio,37.79942988,,
+Portfolio Performance Ratios,Sharpe Ratio,0.01255626365,,
+Portfolio Performance Ratios,Annualized Sharpe Ratio,0.0434961732,,
+Portfolio Performance Ratios,Sortino Ratio,-0.2176580325,,
+Portfolio Performance Ratios,Fouse Ratio,-2.293092263e-05,,
+Portfolio Performance Ratios,Calmar Ratio,2.31587963,,
+Portfolio Performance Ratios,Sterling Ratio,0.001999886736,,
+Portfolio Performance Ratios,RINA Index,19.31308746,,
+Portfolio Performance Ratios,Portfolio Net Profit as % of Largest loss,0.3968784838,,
+Portfolio Performance Ratios,Portfolio Net Profit as % of Max Trade Drawdown,0.3739495798,,
+Portfolio Performance Ratios,Portfolio Net Profit as % of Max Portfolio Drawdown,0.05676623791,,
+Portfolio Performance Ratios,Select Net Profit as % of Largest loss,1.019695281,,
+Portfolio Performance Ratios,Select Net Profit as % of Max Trade Drawdown,0.9607843137,,
+Portfolio Performance Ratios,Select Net Profit as % of Max Strategy Drawdown,0.145848836,,
+Portfolio Performance Ratios,Adj Net Profit as % of Largest loss,-5.236033259,,
+Portfolio Performance Ratios,Adj Net Profit as % of Max Trade Drawdown,-4.933531337,,
+Portfolio Performance Ratios,Adj Net Profit as % of Max Strategy Drawdown,-0.7489191825,,
+Portfolio Time Analysis,Trading Period,"56 Yrs, 2 Mths, 28 Dys",,
+Portfolio Time Analysis,Time in the Market,"56 Yrs, 1 Mth, 27 Dys",,
+Portfolio Time Analysis,Percent in the Market,0.9984867715,,
+Portfolio Time Analysis,Longest flat period,,,
+Portfolio Time Analysis,Max Run-up Date,2024-06-12,,
+Portfolio Time Analysis,Max Portfolio Drawdown Date,2022-07-25,,
+Portfolio Time Analysis,Max Close To Close Drawdown Date,2025-08-06,,
+Total Trade Analysis,Total # of Trades,3090,1544,1546
+Total Trade Analysis,Total # of Open Trades,6,4,2
+Total Trade Analysis,Number Winning Trades,1014,582,432
+Total Trade Analysis,Number Losing Trades,2018,932,1086
+Total Trade Analysis,Percent Profitable,0.3281553398,0.3769430052,0.2794307891
+Total Trade Analysis,Avg Trade (win & loss),0.0345631068,3.274935233,-3.201617076
+Total Trade Analysis,Average Winning Trade,27.89990138,31.10859107,23.57708333
+Total Trade Analysis,Average Losing Trade,-13.96615461,-14.00075107,-13.93646409
+Total Trade Analysis,Ratio Avg Win / Avg Loss,1.997679545,2.221923017,1.691755038
+Settings,Strategy#1,Strategy 1,,
+Settings,Script,tests,,
+Settings,RunNo,1,,
+Settings,Qty,10,,
+Settings,HistoryBars,1,,
+Settings,Portfolio Currency,USD,,
+Settings,Display Currency as,$,,
+Settings,Initial Capital,10000,,
+Settings,Start Date,1970-02-05,,
+Settings,End Date,2026-02-06,,
+Settings,# of Symbols,6,,
+Settings,Interest Rate,0,,
+Settings,Minimum Acceptable Rate of Return,0.02,,
+Settings,Degree of Risk Aversion of the Investor,Conservative,,
+Settings,Number of Standard Deviations,1,,
+Settings,Portfolio Calculation Mode,Backtesting,,
+Settings,Export Time,2026-12-21 05:34:42,,
