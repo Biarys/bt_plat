@@ -1,0 +1,57 @@
+{ Run 7: 100% of equity per trade. One stock at a time, or they share the account.
+  Settings are in TESTS.md. }
+
+Inputs: HistoryBars(1); { RunNo 7 }
+
+Variables:
+    k(0), j(0), n(0), MP(0), Side(0), PxSum(0), Fast(0), Slow(0),
+    IsUp(false), IsDn(false), WasUp(false), WasDn(false),
+    UpCross(false), DnCross(false),
+    NextO(0), EqClose(0), EqOpen(0), Shs(0);
+
+Arrays: Buf[24](0);
+
+for k = IFF(CurrentBar = 1, HistoryBars, 0) downto 0 begin
+    n = n + 1;
+    Buf[Mod(n, 25)] = Close[k];
+end;
+
+UpCross = false;
+DnCross = false;
+if n >= 25 then begin
+    PxSum = 0;
+    for j = 0 to 4 begin
+        PxSum = PxSum + Buf[Mod(n - j, 25)];
+    end;
+    Fast = Round(PxSum / 5, 4);
+
+    PxSum = 0;
+    for j = 0 to 24 begin
+        PxSum = PxSum + Buf[j];
+    end;
+    Slow = Round(PxSum / 25, 4);
+
+    IsUp = Fast > Slow;
+    IsDn = Fast < Slow;
+    UpCross = IsUp and WasUp = false;
+    DnCross = IsDn and WasDn = false;
+    WasUp = IsUp;
+    WasDn = IsDn;
+end;
+
+MP = MarketPosition;
+Side = 0;
+if UpCross and MP <> 1  then Side = 1;
+if DnCross and MP <> -1 then Side = -1;
+
+if Side <> 0 then begin
+    NextO   = open next bar;
+    EqClose = InitialCapital + NetProfit + OpenPositionProfit;
+    { what is left after the old position closes at the next open }
+    EqOpen  = EqClose + MP * CurrentShares * (NextO - Close);
+    Shs     = Floor(MinList(EqClose, EqOpen) / NextO);
+    if Shs > 0 then begin
+        if Side = 1  then Buy("LE") Shs shares next bar at market;
+        if Side = -1 then SellShort("SE") Shs shares next bar at market;
+    end;
+end;

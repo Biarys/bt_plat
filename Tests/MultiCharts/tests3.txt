@@ -1,0 +1,85 @@
+{ Runs 8, 9 and 10: set RunNo to the run. All six stocks in one portfolio.
+  Run 9: put the stocks in alphabetical order in Portfolio Trader. The priority lines below look
+  for names like AA, but the exports call it AA.US, so the order of the list decides.
+  Settings for each run are in TESTS.md. }
+
+Inputs:
+    RunNo(8),          { 8, 9 or 10 }
+    StartCash(10000),  { same as Initial Portfolio Capital }
+    PriSign(1),        { set to -1 if the lowest priority goes first }
+    HistoryBars(1);    { same as MaxBarsBack }
+
+Variables:
+    k(0), j(0), n(0), MP(0), PxSum(0), Fast(0), Slow(0),
+    Want(0), PrevWant(0), Pct(0), Eq(0), NextO(0), Shs(0),
+    Pri(0), Sym("");
+
+Arrays: Buf[24](0);
+
+if CurrentBar = 1 then begin
+    Pct = IFF(RunNo = 8, 0.10, 0.40);
+    Sym = GetSymbolName;
+end;
+
+for k = IFF(CurrentBar = 1, HistoryBars, 0) downto 0 begin
+    n = n + 1;
+    if n = 1 then
+        Print(Sym, "  first bar used: ", Date[k]:8:0);
+    Buf[Mod(n, 25)] = Close[k];
+end;
+
+PrevWant = Want;
+
+if n >= 5 then begin
+    PxSum = 0;
+    for j = 0 to 4 begin
+        PxSum = PxSum + Buf[Mod(n - j, 25)];
+    end;
+    Fast = Round(PxSum / 5, 4);
+end;
+
+{ run 8: SMA(5) against SMA(25), long and short }
+if RunNo = 8 and n >= 25 then begin
+    PxSum = 0;
+    for j = 0 to 24 begin
+        PxSum = PxSum + Buf[j];
+    end;
+    Slow = Round(PxSum / 25, 4);
+    if Fast > Slow then Want = 1;
+    if Fast < Slow then Want = -1;
+end;
+
+{ runs 9 and 10: close against SMA(5), long only }
+if RunNo <> 8 and n >= 5 then begin
+    if Close > Fast then Want = 1;
+    if Close < Fast then Want = 0;
+end;
+
+{ which stock gets the cash first }
+Pri = 0;
+if RunNo = 9 then begin
+    if Sym = "AA"   then Pri = 6;
+    if Sym = "AAPL" then Pri = 5;
+    if Sym = "DDD"  then Pri = 4;
+    if Sym = "DY"   then Pri = 3;
+    if Sym = "JPM"  then Pri = 2;
+    if Sym = "T"    then Pri = 1;
+end;
+if RunNo = 10 and n > 20 then Pri = Close / Buf[Mod(n - 20, 25)];
+PortfolioEntriesPriority = PriSign * Pri;
+
+MP = MarketPosition;
+
+if Want <> PrevWant then begin
+    if Want = 0 and MP = 1 then Sell("LX") next bar at market;
+
+    if Want <> 0 and MP <> Want then begin
+        Eq    = StartCash + Portfolio_NetProfit + Portfolio_OpenPositionProfit;
+        NextO = open next bar;
+        Shs   = Floor(Eq * Pct / NextO);
+        if Shs > 0 then begin
+            if Want = 1  then Buy("LE") Shs shares next bar at market;
+            if Want = -1 then SellShort("SE") Shs shares next bar at market;
+        end;
+    end;
+end;

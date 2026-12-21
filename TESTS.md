@@ -9,7 +9,10 @@ the tests that don't need MultiCharts.
 - Import the csv files from `Tests/MultiCharts/data`, daily bars. MultiCharts rounds their prices to
   the cent. Set its time zone to Exchange, or dates come out a day early.
 - Starting capital $10,000. No commission, slippage or interest unless the run says so.
-- All six stocks in one export. Run 7 needs one export per stock, or they share the account.
+- Portfolio Settings: margin 100% of contract cost, max potential loss 0%, exposure and max % of
+  equity at risk 100%, interest 0.
+- All six stocks in one export. Runs 7, 15 and 19 need one export per stock, or they share the
+  account.
 - Size is 10 shares unless the run says otherwise, so sizing can't hide a price difference.
 - One position at a time, no adding to it. An opposite entry reverses the position.
 - Export the trade list: symbol, direction, entry date and price, exit date and price, shares,
@@ -17,6 +20,20 @@ the tests that don't need MultiCharts.
 - Save the trades as `Tests/MultiCharts/trades/run_<number>.csv`, with `_<symbol>` for one stock.
   `test_multicharts.py` compares them with the backtester. The full Excel reports are too big for
   git, keep them in `other/multicharts_exports`.
+
+## Scripts
+
+In `Tests/MultiCharts`. Pick the run with the `RunNo` input.
+
+| Script | Runs |
+|---|---|
+| [tests.txt](Tests/MultiCharts/tests.txt) | 1-6, 11, 12. Also 13a (`RunNo` 2) and 13b (`RunNo` 3), with slippage |
+| [tests2.txt](Tests/MultiCharts/tests2.txt) | 7, no `RunNo` |
+| [tests3.txt](Tests/MultiCharts/tests3.txt) | 8, 9, 10 |
+| [tests4.txt](Tests/MultiCharts/tests4.txt) | 15, 17, 19. `RunNo` 3 checks it against run 3 |
+
+For run 9 put the stocks in alphabetical order in Portfolio Trader. The script looks for names like
+`AA`, but the exports call it `AA.US`, so the order of the list decides.
 
 ## Rules used in the runs
 
@@ -61,19 +78,46 @@ All 12 are exported and compared in `test_multicharts.py`. A tick means they mat
 
 ## 2. Future features
 
-- [ ] **13. Slippage.** Run 2 with $0.05 per share on every entry and exit. Then run 3 with the
-      same, to see how it applies to stops.
-- [ ] **14. Statistics.** Full performance report for runs 1, 7 and 8: CAGR, Sharpe, Sortino, max
-      drawdown and its length, time in the market, win rate, profit factor, monthly returns,
-      MAE/MFE. Write down the risk-free rate and whether Sharpe uses daily or monthly returns.
-- [ ] **15. Margin.** Run 2, long only, with 200% of equity per trade. Write down the margin
-      settings. Checks borrowed money and forced closes.
-- [ ] **16. Optimizer.** Run 2 on AAPL for SMA 5, 10, 15 against SMA 20, 25, 30. Export net profit
-      and number of trades for each of the 9 pairs.
-- [ ] **17. Take profit.** Run 3 plus a profit target at 3 x ATR. Write down which one MultiCharts
-      assumes came first when a bar reaches both the stop and the target.
+A tick here means the MultiCharts run is done and exported. The backtester doesn't have these features
+yet, so nothing is compared. Move a run to section 1 once its feature is built and matches.
+
+Runs 15, 17 and 19 use `tests4.txt`. With it MultiCharts skips the first bar of each file, so drop
+that bar before comparing. A Python copy of the script then gives the same dates and prices for
+every trade.
+
+- [x] **13. Slippage.** Exported. Runs 2 (13a) and 3 (13b) with $0.05 per share on every entry and
+      exit. Compare only trades entered before 2024-08-12 (13a) and 2024-08-16 (13b): after that cash
+      runs short and MultiCharts makes some trades smaller.
+- [x] **14. Statistics.** Exported: the full reports of runs 1, 7 and 8 have Sharpe, Sortino, max
+      drawdown, time in the market, win rate, profit factor and monthly results. Run-up and drawdown
+      in their trade lists are MFE and MAE. Interest rate is 0, minimum acceptable return 2%.
+      Still to find out: whether Sharpe uses daily or monthly returns.
+- [x] **15. Margin.** Exported for DY and JPM. Run 2, long only, with 200% of equity per trade and
+      margin 50%. Allow 2 shares of difference for JPM: MultiCharts bought one share less on
+      1970-11-13, when the money was exactly enough, and later sizes follow from that.
+- [ ] **16. Optimizer.** No export needed, each pair is run 2 with other SMA lengths. Our own test:
+      every result equals a single run with the same values.
+- [x] **17. Take profit.** Exported. Run 3 plus a profit target at the close of the signal bar plus
+      3 x ATR (minus for shorts).
 - [ ] **18. Forex or intraday.** Run 2 on one currency pair with fractional sizes. Needs a new data
       file, which has to be imported into both programs.
+- [x] **19. Account runs out.** Exported for DY. One short with 100% of equity, never closed.
+      MultiCharts doesn't force it closed, so a forced close needs our own rule and our own test.
+
+## What MultiCharts does
+
+Found by comparing the exports:
+
+- **Not enough cash:** the entry is made smaller, or skipped if nothing fits.
+- **Slippage:** taken off the profit on entry and on exit. Fill prices don't change and stops still
+  trigger at the same price.
+- **Stop prices:** rounded to the cent away from the entry: down for longs, up for shorts.
+- **Targets:** also rounded away from the entry: up for longs, down for shorts. They fill when the
+  price touches them, at the target or at the open if the bar opens past it. They work on the entry
+  bar too.
+- **Stop and target on the same bar:** the stop came first, but it happened only once in run 17, so
+  the rule isn't known.
+- **Margin:** no margin call and no forced close, even when equity is far below zero.
 
 ## Check before exporting everything
 

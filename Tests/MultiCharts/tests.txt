@@ -1,0 +1,111 @@
+{ Runs 1-6, 11 and 12: set RunNo to the run.
+  Run 13a: RunNo 2 with $0.05 slippage per share.
+  Run 13b: RunNo 3 with $0.05 slippage per share.
+  All six stocks. Settings for each run are in TESTS.md. }
+
+Inputs:
+    RunNo(1),          { 1-6, 11 or 12 }
+    Qty(10),
+    HistoryBars(1);    { same as MaxBarsBack }
+
+Variables:
+    AtClose(false), LongOnly(false), FixMult(0), TrailMult(0),
+    k(0), j(0), n(0), MP(0), Side(0),
+    TR(0), TRSum(0), MyATR(0), PrevC(0),
+    PxSum(0), Fast(0), Slow(0),
+    IsUp(false), IsDn(false), WasUp(false), WasDn(false),
+    UpCross(false), DnCross(false),
+    FixStop(0), TrailStop(0);
+
+Arrays: Buf[24](0);
+
+if CurrentBar = 1 then begin
+    AtClose  = (RunNo = 1);
+    LongOnly = (RunNo = 11);
+    if RunNo = 3 or RunNo = 12 then FixMult = 2;
+    if RunNo = 4 then TrailMult = 2;
+    if RunNo = 12 then TrailMult = 3;
+end;
+
+{ the first calculation also reads the bars MaxBarsBack skipped }
+for k = IFF(CurrentBar = 1, HistoryBars, 0) downto 0 begin
+    n = n + 1;
+    if n = 1 then begin
+        TR = High[k] - Low[k];
+        Print("First bar used: ", Date[k]:8:0, "  close ", Close[k]:8:2);
+    end
+    else
+        TR = MaxList(High[k] - Low[k], AbsValue(High[k] - PrevC), AbsValue(Low[k] - PrevC));
+    PrevC = Close[k];
+
+    { Wilder ATR, 10 bars }
+    if n <= 10 then begin
+        TRSum = TRSum + TR;
+        MyATR = TRSum / 10;
+    end
+    else
+        MyATR = (MyATR * 9 + TR) / 10;
+
+    Buf[Mod(n, 25)] = Close[k];
+end;
+
+UpCross = false;
+DnCross = false;
+if n >= 25 then begin
+    PxSum = 0;
+    for j = 0 to 4 begin
+        PxSum = PxSum + Buf[Mod(n - j, 25)];
+    end;
+    Fast = Round(PxSum / 5, 4);
+
+    PxSum = 0;
+    for j = 0 to 24 begin
+        PxSum = PxSum + Buf[j];
+    end;
+    Slow = Round(PxSum / 25, 4);
+
+    IsUp = Fast > Slow;
+    IsDn = Fast < Slow;
+    UpCross = IsUp and WasUp = false;
+    DnCross = IsDn and WasDn = false;
+    WasUp = IsUp;
+    WasDn = IsDn;
+end;
+
+MP = MarketPosition;
+Side = 0;
+if UpCross and MP <> 1 then Side = 1;
+if DnCross and MP <> -1 and LongOnly = false then Side = -1;
+
+{ stop levels: set on the signal bar, trailing one moves after each close }
+if Side <> 0 then begin
+    FixStop   = Close - Side * FixMult * MyATR;
+    TrailStop = Close - Side * TrailMult * MyATR;
+end
+else if MP = 1 then
+    TrailStop = MaxList(TrailStop, Close - TrailMult * MyATR)
+else if MP = -1 then
+    TrailStop = MinList(TrailStop, Close + TrailMult * MyATR);
+
+{ entries }
+if AtClose then begin
+    if Side = 1  then Buy("LE") Qty shares this bar on close;
+    if Side = -1 then SellShort("SE") Qty shares this bar on close;
+end
+else begin
+    if Side = 1  then Buy("LE next") Qty shares next bar at market;
+    if Side = -1 then SellShort("SE next") Qty shares next bar at market;
+end;
+
+{ run 11: exit at the close of the signal bar }
+if LongOnly and DnCross and MP = 1 then Sell("LX close") this bar on close;
+
+{ stops: also sent together with the entry, so they work on the entry bar }
+if Side = 1 or (Side = 0 and MP = 1) then begin
+    if FixMult > 0   then Sell("LX fixed") next bar at FixStop stop;
+    if TrailMult > 0 then Sell("LX trail") next bar at TrailStop stop;
+end;
+if Side = -1 or (Side = 0 and MP = -1) then begin
+    if FixMult > 0   then BuyToCover("SX fixed") next bar at FixStop stop;
+    if TrailMult > 0 then BuyToCover("SX trail") next bar at TrailStop stop;
+end;

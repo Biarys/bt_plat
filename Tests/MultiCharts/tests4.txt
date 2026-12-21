@@ -1,0 +1,103 @@
+{ Runs 15, 17 and 19: set RunNo to the run.
+  Run 15: DY alone, then JPM alone, margin 50%.
+  Run 17: all six stocks, margin 100%.
+  Run 19: DY alone, margin 100%.
+  RunNo 3 checks this script against run 3 of tests.txt.
+  MultiCharts skips the first bar of the data with this script.
+  Settings for each run are in TESTS.md. }
+
+[IntrabarOrderGeneration = false]
+inputs: RunNo(17), FastLen(5), SlowLen(25), Qty(10), StartCash(10000);
+
+variables:
+    BarsSeen(0), Idx(0), SumFast(0), SumSlow(0), AvgFast(0), AvgSlow(0),
+    TrNow(0), TrSum(0), AtrNow(0), PrevClose(0),
+    IsUp(false), IsDown(false), WasUp(false), WasDown(false),
+    GoLong(false), GoShort(false), UseStop(false), UseTarget(false),
+    StopPx(0), TargetPx(0), NumShares(0), DidShort(false);
+arrays: Closes[100](0);
+
+BarsSeen = BarsSeen + 1;
+UseStop = RunNo = 3 or RunNo = 17;
+UseTarget = RunNo = 17;
+
+{ last 100 closes, newest first }
+for Idx = 99 downto 1 begin
+    Closes[Idx] = Closes[Idx - 1];
+end;
+Closes[0] = Close;
+
+{ Wilder's ATR, 10 bars }
+if BarsSeen = 1 then
+    TrNow = High - Low
+else
+    TrNow = MaxList(High, PrevClose) - MinList(Low, PrevClose);
+if BarsSeen <= 10 then begin
+    TrSum = TrSum + TrNow;
+    AtrNow = TrSum / 10;
+end
+else
+    AtrNow = (AtrNow * 9 + TrNow) / 10;
+PrevClose = Close;
+
+{ SMA cross }
+GoLong = false;
+GoShort = false;
+if BarsSeen >= SlowLen then begin
+    SumFast = 0;
+    SumSlow = 0;
+    for Idx = 0 to SlowLen - 1 begin
+        if Idx < FastLen then SumFast = SumFast + Closes[Idx];
+        SumSlow = SumSlow + Closes[Idx];
+    end;
+    AvgFast = Round(SumFast / FastLen, 4);
+    AvgSlow = Round(SumSlow / SlowLen, 4);
+    IsUp = AvgFast > AvgSlow;
+    IsDown = AvgFast < AvgSlow;
+    GoLong = IsUp and WasUp = false;
+    GoShort = IsDown and WasDown = false;
+    WasUp = IsUp;
+    WasDown = IsDown;
+end;
+
+{ 2, 3, 17: long and short, with stop and target if used }
+if RunNo = 2 or RunNo = 3 or RunNo = 17 then begin
+    if GoLong and MarketPosition <> 1 then begin
+        StopPx = Close - 2 * AtrNow;
+        TargetPx = Close + 3 * AtrNow;
+        Buy ("LE next") Qty shares next bar at market;
+        if UseStop then Sell ("LX fixed") next bar at StopPx stop;
+        if UseTarget then Sell ("LX target") next bar at TargetPx limit;
+    end
+    else if GoShort and MarketPosition <> -1 then begin
+        StopPx = Close + 2 * AtrNow;
+        TargetPx = Close - 3 * AtrNow;
+        SellShort ("SE next") Qty shares next bar at market;
+        if UseStop then BuyToCover ("SX fixed") next bar at StopPx stop;
+        if UseTarget then BuyToCover ("SX target") next bar at TargetPx limit;
+    end
+    else if MarketPosition = 1 then begin
+        if UseStop then Sell ("LX fixed.") next bar at StopPx stop;
+        if UseTarget then Sell ("LX target.") next bar at TargetPx limit;
+    end
+    else if MarketPosition = -1 then begin
+        if UseStop then BuyToCover ("SX fixed.") next bar at StopPx stop;
+        if UseTarget then BuyToCover ("SX target.") next bar at TargetPx limit;
+    end;
+end;
+
+{ 15: long only, 200% of equity }
+if RunNo = 15 then begin
+    if GoLong and MarketPosition = 0 then begin
+        NumShares = Floor(2 * (StartCash + NetProfit) / Open of next bar + 0.000001);
+        if NumShares > 0 then Buy ("LE") NumShares shares next bar at market;
+    end;
+    if GoShort and MarketPosition = 1 then Sell ("LX") next bar at market;
+end;
+
+{ 19: one short with 100% of equity, never closed by the script }
+if RunNo = 19 and GoShort and DidShort = false then begin
+    NumShares = Floor(StartCash / Open of next bar + 0.000001);
+    SellShort ("SE") NumShares shares next bar at market;
+    DidShort = true;
+end;
