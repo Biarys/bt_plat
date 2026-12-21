@@ -164,6 +164,8 @@ Done:
       (`test_stops.py`).
 - [x] **Look-ahead:** results up to a date don't change when later data is removed
       (`test_look_ahead.py`). Add new strategies and indicators to it.
+- [x] **Strategy with no trades:** gives an empty trade list and a flat equity curve
+      (`test_no_trades.py`).
 
 To do:
 
@@ -173,7 +175,6 @@ To do:
       look-ahead check.
 - [ ] **Fractional shares:** `round_to_decimals` above 0.
 - [ ] **Data readers:** HDF, and `prepare_data` for live trading, which drops the unfinished candle.
-- [ ] **Strategy with no trades:** gives an empty trade list instead of an error.
 - [ ] **Splits and dividends**, once they are adjusted for. Needs data with known splits, which
       `Tests/AmiBroker/data` doesn't mark.
 - [ ] **Refactoring:** results stay the same after settings per run, the result object and the

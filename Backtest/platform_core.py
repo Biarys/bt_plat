@@ -112,8 +112,8 @@ class Backtest():
             self.idx = pd.Index(self.idx, dtype=object)
             self.keys = [name.split(".csv")[0] for name in data.keys]
             # check to assure order of columns is the same among all dataframes. Otherwise results will be wrong
-            # ! needs to be change from hardcoded buy_price cuz can be empty
-            # TODO: change this to be more dynamic and check all columns / something better
+            # buy_price has a column for every asset, even if nothing was bought
+            # TODO: check the columns of the other dataframes too
             assert all(self.keys == self.agg_trans_prices.buy_price.columns), "self.keys are not identical among dataframes"
             
             # nan in the beg cuz of .shift while finding priceFluctuation

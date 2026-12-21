@@ -142,9 +142,6 @@ to IB contract fields.
 - **`Backtest/config.py` is gitignored** and must be created locally - it supplies db
   credentials for `database_stuff.py` and `sender_email` / `receiver_email` / `password` for
   the email alerts in `auto_trading`.
-- **Column-order assert**: `_run_portfolio` asserts reader keys match `buy_price` columns.
-  A strategy that never buys leaves that frame empty and trips the assert (flagged as a TODO
-  in the code).
 - **Python 3.12+** is required by the pinned pandas 3.1.2 / numpy 2.5.5.
 - Tests validate against Excel baselines under `Tests/AmiBroker/trades/{Long,Short,Both}` exported
   from AmiBroker-style results; `Tests/AmiBroker/trades/Unused` holds retired baselines. The price
