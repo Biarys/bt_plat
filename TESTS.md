@@ -6,14 +6,17 @@ the tests that don't need MultiCharts.
 
 ## Setup for every run
 
-- Import the csv files from `stock_data`, daily bars. Don't use another data source.
+- Import the csv files from `Tests/MultiCharts/data`, daily bars. MultiCharts rounds their prices to
+  the cent. Set its time zone to Exchange, or dates come out a day early.
 - Starting capital $10,000. No commission, slippage or interest unless the run says so.
-- Single-stock runs: AAPL, JPM and DDD, one export each. Portfolio runs: all six stocks.
+- All six stocks in one export. Run 7 needs one export per stock, or they share the account.
 - Size is 10 shares unless the run says otherwise, so sizing can't hide a price difference.
 - One position at a time, no adding to it. An opposite entry reverses the position.
 - Export the trade list: symbol, direction, entry date and price, exit date and price, shares,
   profit, commission. Export daily equity too if possible.
-- Save as `Tests/MultiCharts/<run number>_<symbol or portfolio>.xlsx`.
+- Save the trades as `Tests/MultiCharts/trades/run_<number>.csv`, with `_<symbol>` for one stock.
+  `test_multicharts.py` compares them with the backtester. The full Excel reports are too big for
+  git, keep them in `other/multicharts_exports`.
 
 ## Rules used in the runs
 
@@ -29,26 +32,31 @@ the tests that don't need MultiCharts.
 
 ## 1. Current features
 
-- [ ] **1. Close fills.** SMA cross, filled at the close of the signal bar.
+All 12 are exported and compared in `test_multicharts.py`. A tick means they match.
+
+- [x] **1. Close fills.** SMA cross, filled at the close of the signal bar.
       Checks signals, reversals and the trade still open at the end.
-- [ ] **2. Next open fills.** SMA cross, filled at the next open. Checks delays.
-- [ ] **3. Fixed stop.** Run 2 plus the fixed stop.
+- [x] **2. Next open fills.** SMA cross, filled at the next open. Checks delays.
+- [x] **3. Fixed stop.** Run 2 plus the fixed stop.
       Checks the stop price, bars that open past the stop, and stops hit on the entry bar.
-- [ ] **4. Trailing stop.** Run 2 plus the trailing stop.
-- [ ] **5. Commission per share.** Run 2 with $0.01 per share on every entry and exit.
-- [ ] **6. Commission in percent.** Run 2 with 0.1% of the order value on every entry and exit.
-- [ ] **7. All equity.** Run 2 with 100% of equity per trade, rounded down to whole shares.
+- [x] **4. Trailing stop.** Run 2 plus the trailing stop.
+- [x] **5. Commission per share.** Run 2 with $0.01 per share on every entry and exit.
+- [x] **6. Commission in percent.** Run 2 with 0.1% of the order value on every entry and exit.
+- [x] **7. All equity.** Run 2 with 100% of equity per trade, rounded down to whole shares.
       Equity is taken at the close before the entry. Checks sizing and reversals.
-- [ ] **8. Portfolio, enough cash.** Run 2 on all six stocks, 10% of equity per trade.
+- [x] **8. Portfolio, enough cash.** Run 2 on all six stocks, 10% of equity per trade.
       Checks shared equity.
-- [ ] **9. Portfolio, cash runs out.** Long only: buy when the close crosses above SMA(5), sell
+- [x] **9. Portfolio, cash runs out.** Long only: buy when the close crosses above SMA(5), sell
       when it crosses below, both at the next open. 40% of equity per trade. An entry that doesn't
       fit in the cash is skipped, not made smaller. Stocks go in alphabetical order.
-- [ ] **10. Portfolio, ranked.** Run 9, but the stock with the highest close / close 20 bars ago
+      MultiCharts makes the entry smaller instead, so runs 9 and 10 are only compared until cash
+      first runs short, in July 1984.
+- [x] **10. Portfolio, ranked.** Run 9, but the stock with the highest close / close 20 bars ago
       goes first. Use the value from the signal bar.
 - [ ] **11. Mixed timing.** SMA cross, entries at the next open, exits at the close of the signal
       bar. Long only, because a reversal can't do both.
-- [ ] **12. Two stops.** Run 3 with a fixed stop at 2 x ATR and a trailing stop at 3 x ATR
+      Fails: the backtester drops the 59 trades that open and close on the same day.
+- [x] **12. Two stops.** Run 3 with a fixed stop at 2 x ATR and a trailing stop at 3 x ATR
       together. The closer one has to trigger first.
 
 ## 2. Future features
