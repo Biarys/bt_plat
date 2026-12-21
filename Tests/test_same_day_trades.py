@@ -13,10 +13,12 @@ import numpy as np
 import pandas as pd
 
 sys.path.append(sys.path[0] + "/..")
+import Backtest.platform_core as bt
 from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from Backtest.engines import PandasEngine
 from Backtest.settings import Settings
+from Tests import test_cash_limit
 from Tests import test_look_ahead
 from Tests import test_portfolio_accounting as accounting
 
@@ -54,6 +56,14 @@ def expected_trades(stock, sides):
         if entry is not None:
             trades.append((side, dates[entry], opens[entry], None, closes[-1]))
     return sorted(trades, key=lambda t: t[:2])
+
+
+class CrossingShort(bt.Backtest):
+    """Shorts often, so several stocks regularly enter on the same bar."""
+    def logic(self, data, cond):
+        average = data["Close"].rolling(5).mean()
+        cond.short = data["Close"] < average
+        cond.cover = data["Close"] > average
 
 
 class TestSameDayTrades(unittest.TestCase):
@@ -110,14 +120,16 @@ class TestSameDayTrades(unittest.TestCase):
         self.assertEqual(trade["Trade_duration"], pd.Timedelta(0))
 
     def test_equity_and_cash(self):
-        for strategy in (accounting.LongOnly, accounting.ShortOnly):
+        for strategy, size in ((accounting.LongOnly, 0.1), (accounting.ShortOnly, 0.1),
+                               (accounting.Reversal, 0.1), (test_cash_limit.Crossing, 0.4), (CrossingShort, 0.4)):
             with self.subTest(strategy.__name__):
-                result = self.run_backtest(strategy)
+                result = self.run_backtest(strategy, pct_invest=size)
                 trades, closes = result.trade_list, accounting.load_closes(accounting.STOCKS)
                 equity, cash = accounting.rebuild_from_trades(trades, closes, Settings.start_amount)
                 np.testing.assert_allclose(result.portfolio.value, equity, rtol=0, atol=1e-4)
                 np.testing.assert_allclose(result.portfolio.avail_amount, cash, rtol=0, atol=1e-4)
-                self.assertGreater((self.same_day(trades) & (trades["Weight"] > 0)).sum(), 0)
+                if strategy is not accounting.Reversal:
+                    self.assertGreater((self.same_day(trades) & (trades["Weight"] > 0)).sum(), 0)
 
     def test_exit_at_the_same_time_or_earlier_cancels_the_entry(self):
         for settings in ({"sell_on": "Open"}, {"buy_on": "Close"}, {"buy_on": "Close", "sell_on": "Open"}):
@@ -163,6 +175,31 @@ class TestSameDayTrades(unittest.TestCase):
                            None if t["Date_exit"] == "Open" else data.index.get_loc(pd.Timestamp(t["Date_exit"])),
                            t["Exit_price"]) for _, t in trades.iterrows()]
                 self.assertEqual(sorted(actual, key=lambda t: t[1::-1]), sorted(expected, key=lambda t: t[1::-1]))
+
+    def test_entries_at_the_open_cannot_spend_cash_from_exits_at_the_close(self):
+        result = self.run_backtest(test_cash_limit.Crossing, pct_invest=0.4)
+        trades, dates = result.trade_list, result.portfolio.close.index
+        cash, value = result.portfolio.avail_amount, result.portfolio.value
+        proceeds = (trades["Weight"] * trades["Exit_price"]).groupby(
+            pd.to_datetime(trades["Date_exit"], errors="coerce")).sum()
+
+        refused = 0
+        for date, entries in trades.groupby("Date_entry"):
+            bar = dates.get_loc(date)
+            available = cash[bar - 1]
+            spent = (entries["Weight"] * entries["Entry_price"]).sum()
+            self.assertLessEqual(spent, available + 1e-6)
+            for price in entries["Entry_price"][entries["Weight"] == 0]:
+                wanted = value[bar - 1] * 0.4 // price * price
+                refused += available - spent < wanted <= available - spent + proceeds.get(date, 0)
+        # make sure the data really has entries that only that cash could have paid for
+        self.assertGreater(refused, 0)
+
+    def test_entries_do_not_depend_on_the_rest_of_the_day_with_little_cash(self):
+        case = test_look_ahead.TestLookAhead()
+        test_look_ahead.TestLookAhead.setUpClass()
+        for strategy in (test_cash_limit.Crossing, CrossingShort):
+            case.check(strategy, {**OPEN_TO_CLOSE, "pct_invest": 0.4})
 
     def test_entries_do_not_depend_on_the_rest_of_the_day(self):
         case = test_look_ahead.TestLookAhead()

@@ -71,7 +71,7 @@ class Portfolio:
             if (current_bar in entry_rank.index):
                 self._open_positions(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank)
 
-            # stops hit during the bar, after entries at its open
+            # exits later in the bar, after entries at its open
             self._close_positions(current_bar, current_bar_int, agg_trans_prices, late=True)
         except Exception as e:
             logger.exception(f"Error in _execute_trades for {current_bar}: {e}")

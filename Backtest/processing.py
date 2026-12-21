@@ -219,8 +219,21 @@ def match_trans_prices(rep, all_merged, bar_exits):
         buy_price = add(buy_price, same_bar_entries(C.BUY, Settings.buy_on))
         short_price = add(short_price, same_bar_entries(C.SHORT, Settings.short_on))
 
-    late_exit = pd.Series({rep.data.index[s.bar]: C.LONG if s.side == C.BUY else C.SHORT
-                           for s in bar_exits if s.late}, dtype=object, name=rep.name)
+    late_exit = {rep.data.index[s.bar]: C.LONG if s.side == C.BUY else C.SHORT
+                 for s in bar_exits if s.late}
+    # rule exits after the open can't pay for entries at the open either. In a reversal the old
+    # position still has to close first, because an asset holds one position at a time
+    if C.OPEN in (Settings.buy_on, Settings.short_on):
+        for side, direction, exit_on, exits, reversals in (
+            (C.BUY, C.LONG, Settings.sell_on, sell_price, short_price),
+            (C.SHORT, C.SHORT, Settings.cover_on, cover_price, buy_price),
+        ):
+            if exit_on != C.OPEN:
+                # exits found by walking the bars already know whether they are late
+                known = rep.data.index[[s.bar for s in bar_exits if s.side == side]]
+                dates = exits.index.difference(reversals.index).difference(known)
+                late_exit.update(dict.fromkeys(dates, direction))
+    late_exit = pd.Series(late_exit, dtype=object, name=rep.name)
 
     buy_price.name = rep.name
     sell_price.name = rep.name
