@@ -30,7 +30,7 @@ In `Tests/MultiCharts`. Pick the run with the `RunNo` input.
 | [tests.txt](Tests/MultiCharts/tests.txt) | 1-6, 11, 12. Also 13a (`RunNo` 2) and 13b (`RunNo` 3), with slippage |
 | [tests2.txt](Tests/MultiCharts/tests2.txt) | 7, no `RunNo` |
 | [tests3.txt](Tests/MultiCharts/tests3.txt) | 8, 9, 10 |
-| [tests4.txt](Tests/MultiCharts/tests4.txt) | 15, 17, 19. `RunNo` 3 checks it against run 3 |
+| [tests4.txt](Tests/MultiCharts/tests4.txt) | 15, 17, 19. 16 with `RunNo` 2. `RunNo` 3 checks it against run 3 |
 
 For run 9 put the stocks in alphabetical order in Portfolio Trader. The script looks for names like
 `AA`, but the exports call it `AA.US`, so the order of the list decides.
@@ -81,7 +81,7 @@ All 12 are exported and compared in `test_multicharts.py`. A tick means they mat
 A tick here means the MultiCharts run is done and exported. The backtester doesn't have these features
 yet, so nothing is compared. Move a run to section 1 once its feature is built and matches.
 
-Runs 15, 17 and 19 use `tests4.txt`. With it MultiCharts skips the first bar of each file, so drop
+Runs 15, 16, 17 and 19 use `tests4.txt`. With it MultiCharts skips the first bar of each file, so drop
 that bar before comparing. A Python copy of the script then gives the same dates and prices for
 every trade.
 
@@ -95,8 +95,9 @@ every trade.
 - [x] **15. Margin.** Exported for DY and JPM. Run 2, long only, with 200% of equity per trade and
       margin 50%. Allow 2 shares of difference for JPM: MultiCharts bought one share less on
       1970-11-13, when the money was exactly enough, and later sizes follow from that.
-- [ ] **16. Optimizer.** No export needed, each pair is run 2 with other SMA lengths. Our own test:
-      every result equals a single run with the same values.
+- [x] **16. Optimizer.** Exported for AAPL: run 2 with SMA 5, 10, 15 against 20, 25, 30.
+      `optimizer_16_AAPL.csv` has one row per pair instead of trades. Its net profit and number of trades
+      leave out the trade still open at the end.
 - [x] **17. Take profit.** Exported. Run 3 plus a profit target at the close of the signal bar plus
       3 x ATR (minus for shorts).
 - [ ] **18. Forex or intraday.** Run 2 on one currency pair with fractional sizes. Needs a new data

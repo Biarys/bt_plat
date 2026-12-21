@@ -1,5 +1,6 @@
 { Runs 15, 17 and 19: set RunNo to the run.
   Run 15: DY alone, then JPM alone, margin 50%.
+  Run 16: RunNo 2, AAPL alone, optimize FastLen 5-15 and SlowLen 20-30, both step 5.
   Run 17: all six stocks, margin 100%.
   Run 19: DY alone, margin 100%.
   RunNo 3 checks this script against run 3 of tests.txt.
