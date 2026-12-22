@@ -28,8 +28,10 @@ earlier items unblock or de-risk later ones.
       `Tests/test_portfolio_accounting.py` rebuilds it from the trade list.
 - [x] **Stops fill at the close, not at the stop price.** Fixed: a stop fills on the bar that
       reaches it, at the stop price, or at the open if the bar opens past it.
-- [ ] **No forced close when the account runs out.** No new positions open at zero equity or
-      below, but open ones stay open and can keep losing.
+- [ ] **No forced close when the account runs out.** Postponed for now. No new positions open
+      at zero equity or below, but open ones stay open and can keep losing. MultiCharts does the
+      same: run 19 matches it exactly (DY short, -164,208.15), so a forced close would be our own
+      rule, off by default.
 
 ## Tier 1 - structural refactors
 
