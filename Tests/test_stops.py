@@ -203,7 +203,7 @@ class StopsTestCase(unittest.TestCase):
             with self.subTest(stock):
                 data = read_prices(stock)
                 result = strategy("stops", settings=settings)
-                result.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
+                result = result.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
                 trades = result.trade_list
                 actual = sorted(zip(trades["Date_entry"], trades["Direction"], trades["Date_exit"],
                                     trades["Entry_price"], trades["Exit_price"]))
@@ -271,7 +271,7 @@ class TestStops(StopsTestCase):
         ):
             with self.subTest(side, entry_date=entry_date):
                 result = type("Case", (TwoDollarStop,), {"side": side})("stops")
-                result.run(ReaderFactory("csv_file", path))
+                result = result.run(ReaderFactory("csv_file", path))
                 trades = result.trade_list
                 trade = trades[trades["Date_entry"] == entry_date].iloc[0]
                 self.assertEqual(str(trade["Date_exit"])[:10], exit_date)
@@ -298,7 +298,7 @@ class BothWaysWithStops(CrossingWithStops):
 class TestStopsInPortfolio(StopsTestCase):
     def run_all(self, strategy, settings):
         result = strategy("stops", settings=Settings(**settings))
-        result.run(ReaderFactory("csv_files", DATA))
+        result = result.run(ReaderFactory("csv_files", DATA))
         return result
 
     def check_equity_and_cash(self, strategy, fills):

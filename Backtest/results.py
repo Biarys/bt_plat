@@ -1,11 +1,46 @@
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from functools import cached_property
+
 import numpy as np
 import pandas as pd
-import logging
 
 from Backtest import constants as C
+from Backtest.portfolio import Portfolio
+from Backtest.settings import Settings
+from Backtest.statistics import Statistics
 from Backtest.utils import _commission
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class BacktestResult:
+    """
+    What one run of a strategy produced. Backtest.run returns a new one each time, so a result
+    doesn't change when the strategy runs again.
+
+    - name:       the strategy's name
+    - settings:   the Settings the run used
+    - trade_list: DataFrame from build_trade_list, one row per trade
+    - portfolio:  the Portfolio after the run: equity_curve, value, avail_amount (cash), fees,
+                  weights (share counts per bar and asset) and close
+    - runs_at:    when the run started
+    """
+    name: str
+    settings: Settings
+    trade_list: pd.DataFrame
+    portfolio: Portfolio
+    runs_at: datetime
+
+    @cached_property
+    def statistics(self):
+        """Statistics of the run. Calculated when first used."""
+        portfolio = self.portfolio
+        # a position opened and stopped out on one bar is only in entry_shares
+        in_market = ((portfolio.weights != 0) | (portfolio.entry_shares != 0)).any(axis=1)
+        return Statistics(self.trade_list, portfolio.equity_curve, in_market, portfolio.start_amount)
 
 
 def build_trade_list(trades, idx, keys, entry_shares, settings, last_dates) -> pd.DataFrame:

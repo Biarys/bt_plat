@@ -245,7 +245,7 @@ class AccountingTestCase(unittest.TestCase):
 
     def run_backtest(self, strategy, stock=None, settings=CLOSE_FILLS):
         result = strategy("accounting", settings=Settings(**settings))
-        result.run(ReaderFactory("csv_file" if stock else "csv_files", data_path(stock)))
+        result = result.run(ReaderFactory("csv_file" if stock else "csv_files", data_path(stock)))
         return result
 
 
@@ -317,7 +317,7 @@ class TestTradeList(AccountingTestCase):
         for strategy in (BuyAndHold, LongOnly):
             with self.subTest(strategy.__name__):
                 result = strategy("accounting")
-                result.run(reader)
+                result = result.run(reader)
                 trades = result.trade_list
                 still_open = trades["Date_exit"] == "Open"
                 self.assertTrue(still_open.any())

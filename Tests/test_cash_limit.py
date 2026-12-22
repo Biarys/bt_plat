@@ -69,7 +69,7 @@ class TestCashLimit(unittest.TestCase):
         """wanted(equity, price) is the size before the cash limit. Default is 40% of equity."""
         wanted = wanted or (lambda equity, price: math.floor(equity * 0.4 / price))
         result = strategy("cash", settings=Settings(**{"pct_invest": 0.4, **settings}))
-        result.run(ReaderFactory("csv_files", accounting.data_path()))
+        result = result.run(ReaderFactory("csv_files", accounting.data_path()))
 
         trades, closes = result.trade_list, accounting.load_closes(accounting.STOCKS)
         equity, cash = accounting.rebuild_from_trades(trades, closes, Settings.start_amount)

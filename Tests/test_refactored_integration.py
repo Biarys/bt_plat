@@ -86,16 +86,14 @@ def run_strategy_test(strategy_class, baseline_path, data_path, is_portfolio):
     data = ReaderFactory("csv_files" if is_portfolio else "csv_file", data_path)
 
     s = strategy_class("Test_SMA", settings=Settings(backtest_engine=ENGINE))
-    s.run(data)
-    
-    s.trade_list = format_trade_list(s.trade_list)
-    
-    s.trade_list["Symbol"] = s.trade_list["Symbol"].str.replace(".csv", "")
-    s.trade_list['Shares'] = s.trade_list['Shares'].astype(int)
-    s.trade_list['Ex. date'] = pd.to_datetime(s.trade_list['Ex. date'], errors='coerce').dt.date.fillna("Open").values
+    trade_list = format_trade_list(s.run(data).trade_list)
+
+    trade_list["Symbol"] = trade_list["Symbol"].str.replace(".csv", "")
+    trade_list['Shares'] = trade_list['Shares'].astype(int)
+    trade_list['Ex. date'] = pd.to_datetime(trade_list['Ex. date'], errors='coerce').dt.date.fillna("Open").values
     baseline['Ex. date'] = pd.to_datetime(baseline['Ex. date'], errors='coerce').dt.date.fillna("Open").values
 
-    return baseline, s.trade_list
+    return baseline, trade_list
 
 class TestRefactoredSMA(unittest.TestCase):
     maxDiff = None

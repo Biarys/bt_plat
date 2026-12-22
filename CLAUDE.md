@@ -30,9 +30,9 @@ from main import StrategySMALong
 
 setup_log("LOGS")                                # optional: console + LOGS/file.log
 s = StrategySMALong("MyRun", settings=Settings(buy_on="Open", buy_delay=1))
-s.run(ReaderFactory("csv_files", "Tests/AmiBroker/data"))   # hdf | csv_file | csv_files | at
-print(s.trade_list)
-print(s.statistics)
+result = s.run(ReaderFactory("csv_files", "Tests/AmiBroker/data"))   # hdf | csv_file | csv_files | at
+print(result.trade_list)
+print(result.statistics)
 ```
 
 Tests (must run from the repo root - baseline paths are built from `os.getcwd()`):
@@ -58,7 +58,7 @@ uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
 ### Backtest pipeline
 
 `Backtest.run(reader)` -> `_run_portfolio` -> `engine.run` -> per-asset `_processing` ->
-aggregate -> `Portfolio` -> `build_trade_list`.
+aggregate -> `Portfolio` -> `build_trade_list` -> `BacktestResult`.
 
 1. **Read** ([Backtest/data_reader.py](Backtest/data_reader.py)) - `ReaderFactory` picks a
    `BaseReader` subclass by its first argument. Every reader exposes `.keys` (asset names)
@@ -78,17 +78,21 @@ aggregate -> `Portfolio` -> `build_trade_list`.
    computes `price_fluctuation_dollar`.
 4. **Aggregation** - each engine concatenates the per-asset results column-wise into DataFrames
    indexed by date with one column per asset, returned as a plain dict.
-   `Backtest._run_portfolio` unpacks that dict onto `AggTransPrice` / `AggTrades`.
+   `Backtest._run_portfolio` reads that dict into local variables; nothing is stored on `self`.
 5. **Portfolio** ([Backtest/portfolio.py](Backtest/portfolio.py)) - the only bar-by-bar loop.
    Rolls weights/cash/value forward, executes buy/sell/short/cover on dates present in the
    transaction-price indexes, sizes positions via `_position_sizer`
    (`settings.position_size_type`: `pct` | `share` | `amount` | `custom`), and builds the
    equity curve. Weights are a numpy array of **share counts** (negative for shorts).
 6. **Results** ([Backtest/results.py](Backtest/results.py)) - `build_trade_list` joins trades
-   to portfolio weights and produces the final per-trade P&L DataFrame on `self.trade_list`.
-7. **Statistics** ([Backtest/statistics.py](Backtest/statistics.py)) - `self.statistics` is
+   to portfolio weights and produces the final per-trade P&L DataFrame.
+7. **Result** ([Backtest/results.py](Backtest/results.py)) - `run()` returns a frozen
+   `BacktestResult` with `name`, `settings`, `trade_list`, `portfolio` (`equity_curve`, `value`,
+   `avail_amount`, `fees`, `weights`, `close`) and `runs_at`. The strategy keeps no run state, so
+   running it again gives a new result and leaves the old one as it was.
+8. **Statistics** ([Backtest/statistics.py](Backtest/statistics.py)) - `result.statistics` is
    calculated from the trade list and the equity curve when first used: `summary` (All, Long,
-   Short), `by_symbol`, `monthly`, `annual`, `monthly_table`, `drawdown`. `print(s.statistics)`
+   Short), `by_symbol`, `monthly`, `annual`, `monthly_table`, `drawdown`. `print(result.statistics)`
    shows the summary. Per-trade `MFE` and `MAE` are found in `_find_excursions`
    ([Backtest/processing.py](Backtest/processing.py)), because they need each asset's prices.
 

@@ -39,7 +39,7 @@ class TestFees(unittest.TestCase):
 
     def run_backtest(self, strategy, stock=None, **settings):
         result = strategy("fees", settings=Settings(**settings))
-        result.run(ReaderFactory("csv_file" if stock else "csv_files", accounting.data_path(stock)))
+        result = result.run(ReaderFactory("csv_file" if stock else "csv_files", accounting.data_path(stock)))
         return result
 
     def expected_fees(self, trades, rates):

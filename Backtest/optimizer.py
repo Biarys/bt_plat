@@ -77,5 +77,4 @@ def run_combination(strategy, reader, settings, combination):
     for k, v in combination.items():
         if k not in _SETTINGS_FIELDS:
             setattr(run, k, v)
-    run.run(reader)
-    return run.statistics.summary["All"].to_dict()
+    return run.run(reader).statistics.summary["All"].to_dict()

@@ -39,7 +39,7 @@ class TestConditions(unittest.TestCase):
 
     def run_with(self, make_buy):
         s = strategy(make_buy)
-        s.run(ReaderFactory("at", {"AAPL": self.data}))
+        s = s.run(ReaderFactory("at", {"AAPL": self.data}))
         return s
 
     def test_sma_is_a_series(self):

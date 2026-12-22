@@ -77,7 +77,7 @@ class TestLookAhead(unittest.TestCase):
                 if data.index[-1] == end:
                     data.loc[end, ["High", "Low", "Close"]] = data.loc[end, "Open"]
         result = strategy("look ahead", settings=self.settings)
-        result.run(Frames(frames))
+        result = result.run(Frames(frames))
         trades = result.trade_list
         trades["Date_exit"] = pd.to_datetime(trades["Date_exit"], errors="coerce")
         return result.portfolio, trades.sort_values(["Date_entry", "Symbol"], ignore_index=True)

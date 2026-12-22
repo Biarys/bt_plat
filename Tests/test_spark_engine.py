@@ -50,7 +50,7 @@ class TestSparkMatchesPandas(unittest.TestCase):
 
     def run_backtest(self, engine, strategy, settings):
         result = strategy("spark", settings=Settings(**{**settings, "backtest_engine": engine}))
-        result.run(ReaderFactory("csv_files", accounting.data_path()))
+        result = result.run(ReaderFactory("csv_files", accounting.data_path()))
         return result
 
     def check(self, strategy, settings):

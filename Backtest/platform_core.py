@@ -11,9 +11,8 @@ from Backtest.settings import Settings
 from Backtest.portfolio import Portfolio
 from Backtest.engines import PandasEngine, SparkEngine
 from Backtest import constants as C
-from Backtest.processing import AggTrades, AggTransPrice
-from Backtest.results import build_trade_list
-from Backtest.statistics import Statistics
+from Backtest.processing import AggTransPrice
+from Backtest.results import BacktestResult, build_trade_list
 
 logger = logging.getLogger(__name__)
 
@@ -24,15 +23,8 @@ class Backtest():
     def __init__(self, name="Test", real_time=False, settings=None):
         self.name = name
         self.settings = Settings() if settings is None else settings
-        self.runs_at = dt.now() # for logging and data prep purposes. Gets updated when self.run() is called
-        self.agg_trans_prices = AggTransPrice()
-        self.agg_trades = AggTrades()
-        self.agg_custom_stop = pd.DataFrame()
         self.custom_stop_size = None
-        self.trade_list = None
-        self._statistics = None
         self.real_time = real_time
-        self.keys = None
         if self.settings.backtest_engine.lower() == "pandas":
             self.engine = PandasEngine(self)
         else:
@@ -53,19 +45,21 @@ class Backtest():
         return conditions
 
     def run(self, data):
+        """Runs the strategy over all assets of the reader and returns a BacktestResult."""
         logger.info(f"Running backtest '{self.name}'.")
         self._warn_same_bar_open()
         try:
-            self.runs_at = dt.now()
+            runs_at = dt.now()
             if self.real_time:
                 for name in data.data:
-                    data.data[name] = prepare_data(data.data, name, self.runs_at, self.settings.use_complete_candles_only)
+                    data.data[name] = prepare_data(data.data, name, runs_at, self.settings.use_complete_candles_only)
 
-            self._run_portfolio(data)
+            portfolio, trade_list = self._run_portfolio(data)
             logger.info(f"Backtest '{self.name}' finished.")
         except Exception as e:
             logger.exception(e)
             raise
+        return BacktestResult(self.name, self.settings, trade_list, portfolio, runs_at)
 
     def _warn_same_bar_open(self):
         """Warns about fills at the open of the signal bar, which can introduce look-ahead bias."""
@@ -83,62 +77,34 @@ class Backtest():
         """
         pass
 
-    @property
-    def statistics(self):
-        """Statistics of the last run. Calculated when first used."""
-        if self._statistics is None:
-            if self.trade_list is None:
-                raise RuntimeError("Call run() before using statistics.")
-            portfolio = self.portfolio
-            # a position opened and stopped out on one bar is only in entry_shares
-            in_market = ((portfolio.weights != 0) | (portfolio.entry_shares != 0)).any(axis=1)
-            self._statistics = Statistics(
-                self.trade_list, portfolio.equity_curve, in_market, portfolio.start_amount)
-        return self._statistics
-
     def _run_portfolio(self, data):
-        """
-        Calculate profit and loss for the strategy
-        """
+        """Processes every asset, then runs the portfolio. Returns the Portfolio and the trade list."""
         logger.info("Backtester started!")
-        self._statistics = None
         results = self.engine.run(data) # get data for single assets
-            
-        # assign returned results to self to maintain compatibility
-        self.agg_trans_prices.buy_price = results["buy_price"]
-        self.agg_trans_prices.sell_price = results["sell_price"]
-        self.agg_trans_prices.short_price = results["short_price"]
-        self.agg_trans_prices.cover_price = results["cover_price"]
-        self.agg_trans_prices.late_exit = results["late_exit"]
-        self.agg_trades.price_fluctuation_dollar = results["price_fluctuation_dollar"]
-        self.agg_trades.trades = results["trades"]
-        if "custom_stop" in results:
-            self.agg_custom_stop = results["custom_stop"]
-            
-        # prepare data for portfolio
-        self.idx = self.agg_trades.price_fluctuation_dollar.index
-        self.idx = pd.Index(self.idx, dtype=object)
-        self.keys = [name.split(".csv")[0] for name in data.keys]
-        # check to assure order of columns is the same among all dataframes. Otherwise results will be wrong
-        # buy_price has a column for every asset, even if nothing was bought
+
+        trans_prices = AggTransPrice(
+            buy_price=results["buy_price"], sell_price=results["sell_price"],
+            short_price=results["short_price"], cover_price=results["cover_price"],
+            late_exit=results["late_exit"])
+        idx = pd.Index(results["price_fluctuation_dollar"].index, dtype=object)
+        keys = [name.split(".csv")[0] for name in data.keys]
+        # the portfolio reads the frames in this column order. buy_price has a column for every
+        # asset, even if nothing was bought
         # TODO: check the columns of the other dataframes too
-        assert all(self.keys == self.agg_trans_prices.buy_price.columns), "self.keys are not identical among dataframes"
-            
-        # nan in the beg cuz of .shift while finding priceFluctuation
-        # to avoid nan in the beg
-        self.agg_trades.price_fluctuation_dollar.iloc[0] = 0
+        assert all(keys == trans_prices.buy_price.columns), "keys are not identical among dataframes"
 
-        self.portfolio = Portfolio(results["close"], self.idx, self.keys, self.settings)
-        self.portfolio.run_portfolio(self.agg_trans_prices, self.agg_custom_stop, results["entry_rank"])
+        portfolio = Portfolio(results["close"], idx, keys, self.settings)
+        portfolio.run_portfolio(trans_prices, results.get("custom_stop", pd.DataFrame()), results["entry_rank"])
 
-        self.trade_list = build_trade_list(
-            self.agg_trades.trades,
-            self.idx,
-            self.keys,
-            self.portfolio.entry_shares,
+        trade_list = build_trade_list(
+            results["trades"],
+            idx,
+            keys,
+            portfolio.entry_shares,
             self.settings,
             results["close"].apply(pd.Series.last_valid_index),
         )
+        return portfolio, trade_list
 
 if __name__ == "__main__":
     from Backtest.log import setup_log
@@ -154,5 +120,6 @@ if __name__ == "__main__":
 
     setup_log()
     s = Strategy("name", settings=Settings(buy_on=C.OPEN, buy_delay=1))
-    s.run(ReaderFactory("csv_file", "Tests/AmiBroker/data/AAPL.csv"))
-    print(s.trade_list)
+    result = s.run(ReaderFactory("csv_file", "Tests/AmiBroker/data/AAPL.csv"))
+    print(result.trade_list)
+    print(result.statistics)

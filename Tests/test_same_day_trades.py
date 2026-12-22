@@ -73,7 +73,7 @@ class TestSameDayTrades(unittest.TestCase):
 
     def run_backtest(self, strategy, stock=None, **settings):
         result = strategy("same day", settings=Settings(**{**OPEN_TO_CLOSE, **settings}))
-        result.run(ReaderFactory("csv_file" if stock else "csv_files", accounting.data_path(stock)))
+        result = result.run(ReaderFactory("csv_file" if stock else "csv_files", accounting.data_path(stock)))
         return result
 
     @staticmethod

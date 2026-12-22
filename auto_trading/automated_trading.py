@@ -473,8 +473,7 @@ class IBApp(_IBWrapper, _IBClient):
                     s = strat(real_time=True) # gotta create new object, otherwise it duplicates previous results  
                     data_ = DataReader("at", self.data) 
                     settings.start_amount = self.avail_funds
-                    s.run(data_)
-                    self.submit_orders(s.trade_list)
+                    self.submit_orders(s.run(data_).trade_list)
                     
                     if settings.account_stop_use:
                         if self.daily_pnl < self.calc_account_max_loss():

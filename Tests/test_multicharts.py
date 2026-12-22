@@ -135,7 +135,7 @@ def run_backtest(run, stocks):
     logging.disable(logging.CRITICAL)
     strategy, settings, _ = RUNS[run]
     result = strategy("multicharts", settings=Settings(**settings))
-    result.run(ReaderFactory("at", {stock: load_prices(stock, run in SKIP_FIRST_BAR) for stock in stocks}))
+    result = result.run(ReaderFactory("at", {stock: load_prices(stock, run in SKIP_FIRST_BAR) for stock in stocks}))
     trades = result.trade_list
     trades = trades[trades["Weight"] > 0]
     return pd.DataFrame({

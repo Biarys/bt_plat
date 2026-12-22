@@ -398,14 +398,6 @@ def generate_trades(rep, all_merged, trans_prices_dict, bar_exits):
     }
 
 @dataclass
-class AggTrades:
-    """
-    Aggregate version of Trades. Contains trades and priceFluctuation in dollars
-    """
-    trades: pd.DataFrame = field(default_factory=pd.DataFrame)
-    price_fluctuation_dollar: pd.DataFrame = field(default_factory=pd.DataFrame)
-
-@dataclass
 class SingleAssetResult:
     """
     Holds the processed results for a single asset.

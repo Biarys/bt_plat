@@ -39,13 +39,10 @@ earlier items unblock or de-risk later ones.
   - [x] Dropped the dead keys `generate_ranks`, `rank_file_name`, `order_ranks_desc`,
         `save_temp_parquet`, `log_name`, and `read_from`, `read_from_csv_path`, `log_folder`,
         `path_to_mapping`, which aren't run options. `setup_log(folder)` takes the log folder.
-- [ ] **Introduce a `BacktestResult` object** separating strategy / runner / result. Currently
-      `Backtest` re-assigns onto `self.agg_*` "to maintain compatibility"
-      ([Backtest/platform_core.py:98](Backtest/platform_core.py#L98)), and `auto_trading` has
-      to re-instantiate the strategy every cycle to avoid state leaking between runs
-      ([auto_trading/automated_trading.py:465](auto_trading/automated_trading.py#L465)). A real
-      result object also unblocks run comparison, the optimizer, and serializing a run for the
-      chart API.
+- [x] **Introduce a `BacktestResult` object.** `run()` returns one
+      ([Backtest/results.py](Backtest/results.py)) with the trade list, portfolio, settings and
+      statistics. The strategy no longer stores `trade_list`, `portfolio`, `agg_*`, `idx` or
+      `keys`, so running it twice doesn't mix results.
 - [x] **De-duplicate the aggregation block** copy-pasted between `PandasEngine.run` and
       `SparkEngine.run`, which also called `pd.concat` in a loop (O(n²) copying). Fixed: both
       call `_aggregate_results` in [Backtest/engines.py](Backtest/engines.py), which joins each

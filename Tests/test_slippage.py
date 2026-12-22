@@ -39,7 +39,7 @@ class TestSlippage(accounting.AccountingTestCase):
         frames = {stock: pd.read_csv(accounting.data_path(stock), index_col="Date", parse_dates=True)
                   for stock in stocks}
         result = strategy("slippage", settings=Settings(**{**settings, **rates}))
-        result.run(ReaderFactory("at", frames))
+        result = result.run(ReaderFactory("at", frames))
         return result
 
     def check(self, rates, settings=accounting.CLOSE_FILLS):

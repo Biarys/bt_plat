@@ -97,9 +97,9 @@ NO_TRADES = [NothingSet, AllFalse, LongNeverBuys, ShortNeverShorts, ExitsOnly, S
 def run(strategy, stock=None, **settings):
     s = strategy(strategy.__name__, settings=Settings(**{**DEFAULTS, **settings}))
     if stock:
-        s.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
+        s = s.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
     else:
-        s.run(ReaderFactory("csv_files", DATA))
+        s = s.run(ReaderFactory("csv_files", DATA))
     return s
 
 

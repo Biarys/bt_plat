@@ -1,5 +1,5 @@
 """
-Checks Backtest.statistics against the MultiCharts reports of runs 1, 7 (AAPL) and 8, and on small
+Checks BacktestResult.statistics against the MultiCharts reports of runs 1, 7 (AAPL) and 8, and on small
 cases worked out by hand. The files in Tests/MultiCharts/reports are described in TESTS.md.
 
 Run from the repo root:
@@ -42,7 +42,7 @@ def run_report(name):
     run, stocks = REPORT_RUNS[name]
     strategy, settings, _ = RUNS[run]
     s = strategy(name, settings=settings_for(settings))
-    s.run(ReaderFactory("at", {stock: load_prices(stock) for stock in stocks}))
+    s = s.run(ReaderFactory("at", {stock: load_prices(stock) for stock in stocks}))
     return s.trade_list, s.portfolio.equity_curve, s.statistics
 
 
@@ -157,7 +157,7 @@ def prices(rows, start="2020-01-01"):
 
 
 def run_signals(data, stop=None, settings=None, **signals):
-    """signals: bar numbers for buy, sell, short, cover"""
+    """signals: bar numbers for buy, sell, short, cover. Returns the BacktestResult."""
     class Strategy(bt.Backtest):
         def logic(self, current_asset, cond):
             for name, bars in signals.items():
@@ -167,8 +167,7 @@ def run_signals(data, stop=None, settings=None, **signals):
 
     s = Strategy("small", settings=settings_for(
         {"position_size_type": "share", "position_size_value": 10, **(settings or {})}))
-    s.run(ReaderFactory("at", {"X": data}))
-    return s
+    return s.run(ReaderFactory("at", {"X": data}))
 
 
 class TestMfeAndMae(unittest.TestCase):
@@ -289,16 +288,22 @@ class TestSmallCases(unittest.TestCase):
         self.assertEqual(len(s.trade_list), 1)
         self.assertEqual(s.statistics.summary.loc["Trades", "All"], 0)
 
-    def test_before_and_after_a_run(self):
-        s = run_signals(self.flat([10, 12, 12]), buy=[0], sell=[1])
-        self.assertIs(s.statistics, s.statistics)
-        before = s.statistics
+    def test_each_run_keeps_its_own_result(self):
+        class Strategy(bt.Backtest):
+            def logic(self, current_asset, cond):
+                cond.buy = pd.Series([True, False, False], current_asset.index)
+                cond.sell = pd.Series([False, True, False], current_asset.index)
+
+        s = Strategy("twice", settings=settings_for({"position_size_type": "share", "position_size_value": 10}))
+        reader = ReaderFactory("at", {"X": self.flat([10, 12, 12])})
+        first = s.run(reader)
+        self.assertIs(first.statistics, first.statistics)
         s.settings = settings_for({"position_size_type": "share", "position_size_value": 20})
-        s.run(ReaderFactory("at", {"X": self.flat([10, 12, 12])}))
-        self.assertEqual(before.summary.loc["Net profit", "All"], 20)
-        self.assertEqual(s.statistics.summary.loc["Net profit", "All"], 40)
-        with self.assertRaises(RuntimeError):
-            bt.Backtest("new").statistics
+        second = s.run(reader)
+        self.assertEqual(first.statistics.summary.loc["Net profit", "All"], 20)
+        self.assertEqual(second.statistics.summary.loc["Net profit", "All"], 40)
+        self.assertEqual(first.settings.position_size_value, 10)
+        self.assertFalse(hasattr(s, "trade_list"))
 
 
 if __name__ == "__main__":
