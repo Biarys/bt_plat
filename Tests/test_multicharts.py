@@ -104,6 +104,8 @@ RUNS = {
     10: (Ranked, {**AT_NEXT_OPEN, **percent(0.4)}, True),
     11: (LongOnly, {**OPEN_TO_CLOSE, **TEN_SHARES}, False),
     12: (TwoStops, {**AT_NEXT_OPEN, **TEN_SHARES}, False),
+    "13a": (Cross, {**AT_NEXT_OPEN, **TEN_SHARES, "slippage": 0.05}, False),
+    "13b": (FixedStop, {**AT_NEXT_OPEN, **TEN_SHARES, "slippage": 0.05}, False),
 }
 
 
@@ -145,10 +147,15 @@ class TestMultiCharts(unittest.TestCase):
                   for stocks in ([STOCKS] if portfolio else [(stock,) for stock in STOCKS])]
             for run, (_, _, portfolio) in RUNS.items()}
 
-    def compare(self, run, price_error=1e-6, share_error=0, until=None):
+    def compare(self, run, price_error=1e-6, share_error=0, until=None, slippage=0):
         ours = pd.concat([result.result() for result in self.results[run]])
-        files = [f"run_07_{stock}.csv" for stock in STOCKS] if run == 7 else [f"run_{run:02}.csv"]
+        files = [f"run_07_{stock}.csv" for stock in STOCKS] if run == 7 else [f"run_{run:0>2}.csv"]
         theirs = pd.concat([pd.read_csv(os.path.join(FOLDER, "trades", file)) for file in files])
+        if slippage:
+            # MultiCharts takes slippage off the profit and keeps the prices, we fill worse
+            side = np.where(theirs["Direction"] == "Long", 1, -1)
+            theirs["Entry_price"] += side * slippage
+            theirs["Exit_price"] -= np.where(theirs["Date_exit"] == "Open", 0, side * slippage)
         if until:
             ours, theirs = ours[ours["Date_entry"] < until], theirs[theirs["Date_entry"] < until]
 
@@ -213,6 +220,13 @@ class TestMultiCharts(unittest.TestCase):
 
     def test_12_two_stops(self):
         self.compare(12, price_error=0.0100001)
+
+    # after these dates cash runs short and MultiCharts makes some trades smaller
+    def test_13a_slippage(self):
+        self.compare("13a", until="2024-08-12", slippage=0.05)
+
+    def test_13b_slippage_with_stop(self):
+        self.compare("13b", price_error=0.0100001, until="2024-08-16", slippage=0.05)
 
 
 if __name__ == "__main__":

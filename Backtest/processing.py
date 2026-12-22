@@ -3,7 +3,7 @@ import numpy as np
 from dataclasses import dataclass, field
 from Backtest import constants as C
 from Backtest.settings import Settings
-from Backtest.utils import _find_signals, _remove_dups
+from Backtest.utils import _fill_price, _find_signals, _remove_dups
 
 def _merge_signals(cond, out, rep, col_name):
     """out is [exit label, entry label]; the exit wins if both happen on one bar."""
@@ -237,6 +237,9 @@ def match_trans_prices(rep, all_merged, bar_exits):
                 dates = exits.index.difference(reversals.index).difference(known)
                 late_exit.update(dict.fromkeys(dates, direction))
     late_exit = pd.Series(late_exit, dtype=object, name=rep.name)
+
+    buy_price, cover_price = _fill_price(buy_price, 1), _fill_price(cover_price, 1)
+    sell_price, short_price = _fill_price(sell_price, -1), _fill_price(short_price, -1)
 
     buy_price.name = rep.name
     sell_price.name = rep.name

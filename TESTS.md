@@ -49,7 +49,7 @@ For run 9 put the stocks in alphabetical order in Portfolio Trader. The script l
 
 ## 1. Current features
 
-All 12 are exported and compared in `test_multicharts.py`. A tick means they match.
+All 13 are exported and compared in `test_multicharts.py`. A tick means they match.
 
 - [x] **1. Close fills.** SMA cross, filled at the close of the signal bar.
       Checks signals, reversals and the trade still open at the end.
@@ -75,6 +75,10 @@ All 12 are exported and compared in `test_multicharts.py`. A tick means they mat
       59 of the trades open and close on the same day.
 - [x] **12. Two stops.** Run 3 with a fixed stop at 2 x ATR and a trailing stop at 3 x ATR
       together. The closer one has to trigger first.
+- [x] **13. Slippage.** Runs 2 (13a) and 3 (13b) with $0.05 per share on every entry and exit.
+      Compared only for trades entered before 2024-08-12 (13a) and 2024-08-16 (13b): after that cash
+      runs short and MultiCharts makes some trades smaller. MultiCharts keeps the prices and takes
+      slippage off the profit, while we fill 5 cents worse, so the prices are compared with that added.
 
 ## 2. Future features
 
@@ -85,9 +89,6 @@ Runs 15, 16, 17 and 19 use `tests4.txt`. With it MultiCharts skips the first bar
 that bar before comparing. A Python copy of the script then gives the same dates and prices for
 every trade.
 
-- [x] **13. Slippage.** Exported. Runs 2 (13a) and 3 (13b) with $0.05 per share on every entry and
-      exit. Compare only trades entered before 2024-08-12 (13a) and 2024-08-16 (13b): after that cash
-      runs short and MultiCharts makes some trades smaller.
 - [x] **14. Statistics.** Built and compared in `test_statistics.py`. The full reports of runs 1, 7
       and 8 have Sharpe, Sortino, max drawdown, time in the market, win rate, profit factor and
       monthly results. Run-up and drawdown in their trade lists are MFE and MAE. Interest rate is 0,

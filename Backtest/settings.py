@@ -34,6 +34,16 @@ class Settings:
     commission_pct = 0 # 0.001 is 0.1%
     commission_min = 0
 
+    # slippage and spread make every fill worse, stops included: buys and covers pay more,
+    # sells and shorts get less. Slippage is paid in full on each fill, spread is the whole
+    # bid-ask width, so each fill pays half of it. Both can be in price units (0.01 is a cent,
+    # 0.0001 a pip) and as a share of the price (0.001 is 0.1%), and are added together.
+    # Positions are still valued at the close
+    slippage = 0
+    slippage_pct = 0
+    spread = 0
+    spread_pct = 0
+
     generate_ranks = False
     rank_file_name = "rank.csv"
     order_ranks_desc = False

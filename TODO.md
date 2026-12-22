@@ -19,8 +19,9 @@ earlier items unblock or de-risk later ones.
       with `buy_delay=0` fills at the open of the same bar whose close generated the signal.
       Kept as a valid setting (rules that only use that bar's open), but `Backtest.run` now
       logs a warning for it, and `Tests/test_look_ahead.py` catches a strategy that misuses it.
-- [ ] **No slippage or spread.** Commission is done: `Settings.commission_per_share`,
-      `commission_pct` and `commission_min`, charged on every entry and exit, 0 by default.
+- [x] **No slippage or spread.** Fixed: `Settings.slippage`, `slippage_pct`, `spread` and
+      `spread_pct` make every fill worse, stops included. Commission is
+      `commission_per_share`, `commission_pct` and `commission_min`. All 0 by default.
 - [ ] **No split/dividend adjustment** on raw OHLCV data - a split reads as a fake price crash.
 - [x] **Two independent computations of portfolio value** (`self.value` maintained in the bar
       loop vs. `_generate_equity_curve` recomputing from weights × fluctuation) with nothing
@@ -72,8 +73,8 @@ earlier items unblock or de-risk later ones.
 - [x] **Statistics**: CAGR, Sharpe/Sortino, max drawdown + duration, time in market, win rate,
       profit factor, MAE/MFE, monthly returns table. In `Backtest/statistics.py`.
 - [ ] **Benchmark comparison** in the statistics, e.g. against buy and hold.
-- [ ] **Cost model**: spread, short borrow, interest on idle cash, maximum commission per order.
-      Per-share, percentage and minimum commission are done.
+- [ ] **Cost model**: short borrow, interest on idle cash, maximum commission per order.
+      Per-share, percentage and minimum commission, slippage and spread are done.
 - [ ] **Margin**: every long is paid in full today. With borrowed money, losses on open longs
       also have to reduce what can be spent, next to `Portfolio._open_short_losses`. Belongs with
       the forced close in Tier 0.
