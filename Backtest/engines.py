@@ -4,11 +4,35 @@ import pandas as pd
 
 from Backtest.settings import Settings
 from Backtest.processing import Repeater, Cond, SingleAssetResult, generate_trade_signals, match_trans_prices, match_entry_ranks, generate_trades
-from Backtest.utils import _aggregate, _find_df, _prep_and_agg_custom_stops
+from Backtest.utils import _find_df, _prep_and_agg_custom_stops
 from Backtest import constants as C
 
 
 logger = logging.getLogger(__name__)
+# per-asset results that are joined side by side, one column per asset
+_COLUMNS = ["buy_price", "sell_price", "short_price", "cover_price", "late_exit",
+            "price_fluctuation_dollar", "close", "entry_rank"]
+# only set for some strategies, so they can be empty
+_OPTIONAL_COLUMNS = ["stop_length", "custom_stop"]
+
+
+def _aggregate_results(results):
+    """
+    Joins the SingleAssetResults of all assets: a frame per field with one column per asset,
+    indexed by date, and the trades of all assets one below the other. Each field is joined
+    once, because joining in a loop copies everything again on every asset.
+    """
+    def join(parts, axis=1):
+        if not parts:
+            return pd.DataFrame()
+        return pd.concat(parts, axis=axis, sort=True) if axis == 1 else pd.concat(parts)
+
+    joined = {field: join([getattr(res, field) for res in results]) for field in _COLUMNS}
+    for field in _OPTIONAL_COLUMNS:
+        joined[field] = join([getattr(res, field) for res in results if not getattr(res, field).empty])
+    joined["trades"] = join([res.trades for res in results], axis=0)
+    return joined
+
 
 class Engine(ABC):
     """
@@ -37,47 +61,7 @@ class PandasEngine(Engine):
                 res = PandasEngine._processing(_current_asset_tuple, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size, self.bt.stop_length)
                 results.append(res)
                 
-            # Aggregate the stateless results
-            agg_buy_price = pd.DataFrame()
-            agg_sell_price = pd.DataFrame()
-            agg_short_price = pd.DataFrame()
-            agg_cover_price = pd.DataFrame()
-            agg_late_exit = pd.DataFrame()
-            agg_price_fluctuation_dollar = pd.DataFrame()
-            agg_close = pd.DataFrame()
-            agg_trades = pd.DataFrame()
-            agg_stop_length = pd.DataFrame()
-            agg_custom_stop = pd.DataFrame()
-            agg_entry_rank = pd.DataFrame()
-
-            for res in results:
-                agg_buy_price = _aggregate(agg_buy_price, res.buy_price)
-                agg_sell_price = _aggregate(agg_sell_price, res.sell_price)
-                agg_short_price = _aggregate(agg_short_price, res.short_price)
-                agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
-                agg_late_exit = _aggregate(agg_late_exit, res.late_exit)
-                agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
-                agg_close = _aggregate(agg_close, res.close)
-                agg_entry_rank = _aggregate(agg_entry_rank, res.entry_rank)
-                agg_trades = _aggregate(agg_trades, res.trades, ax=0)
-                if not res.stop_length.empty:
-                    agg_stop_length = _aggregate(agg_stop_length, res.stop_length)
-                if not res.custom_stop.empty:
-                    agg_custom_stop = _aggregate(agg_custom_stop, res.custom_stop)
-
-            return {
-                "buy_price": agg_buy_price,
-                "sell_price": agg_sell_price,
-                "short_price": agg_short_price,
-                "cover_price": agg_cover_price,
-                "late_exit": agg_late_exit,
-                "price_fluctuation_dollar": agg_price_fluctuation_dollar,
-                "close": agg_close,
-                "trades": agg_trades,
-                "stop_length": agg_stop_length,
-                "custom_stop": agg_custom_stop,
-                "entry_rank": agg_entry_rank
-            }
+            return _aggregate_results(results)
         except Exception as e:
             logger.exception(f"Error in PandasEngine run: {e}")
             raise
@@ -182,48 +166,8 @@ class SparkEngine(Engine):
             results = keys_rdd.map(map_logic).collect()
             
             logger.info("Aggregating Spark results on driver.")
-            # Aggregate the stateless results exactly as PandasEngine does
-            agg_buy_price = pd.DataFrame()
-            agg_sell_price = pd.DataFrame()
-            agg_short_price = pd.DataFrame()
-            agg_cover_price = pd.DataFrame()
-            agg_late_exit = pd.DataFrame()
-            agg_price_fluctuation_dollar = pd.DataFrame()
-            agg_close = pd.DataFrame()
-            agg_trades = pd.DataFrame()
-            agg_stop_length = pd.DataFrame()
-            agg_custom_stop = pd.DataFrame()
-            agg_entry_rank = pd.DataFrame()
+            return _aggregate_results(results)
 
-            for res in results:
-                agg_buy_price = _aggregate(agg_buy_price, res.buy_price)
-                agg_sell_price = _aggregate(agg_sell_price, res.sell_price)
-                agg_short_price = _aggregate(agg_short_price, res.short_price)
-                agg_cover_price = _aggregate(agg_cover_price, res.cover_price)
-                agg_late_exit = _aggregate(agg_late_exit, res.late_exit)
-                agg_price_fluctuation_dollar = _aggregate(agg_price_fluctuation_dollar, res.price_fluctuation_dollar)
-                agg_close = _aggregate(agg_close, res.close)
-                agg_entry_rank = _aggregate(agg_entry_rank, res.entry_rank)
-                agg_trades = _aggregate(agg_trades, res.trades, ax=0)
-                if not res.stop_length.empty:
-                    agg_stop_length = _aggregate(agg_stop_length, res.stop_length)
-                if not res.custom_stop.empty:
-                    agg_custom_stop = _aggregate(agg_custom_stop, res.custom_stop)
-
-            return {
-                "buy_price": agg_buy_price,
-                "sell_price": agg_sell_price,
-                "short_price": agg_short_price,
-                "cover_price": agg_cover_price,
-                "late_exit": agg_late_exit,
-                "price_fluctuation_dollar": agg_price_fluctuation_dollar,
-                "close": agg_close,
-                "trades": agg_trades,
-                "stop_length": agg_stop_length,
-                "custom_stop": agg_custom_stop,
-                "entry_rank": agg_entry_rank
-            }
-            
         except Exception as e:
             logger.exception(f"Error in SparkEngine run: {e}")
             raise

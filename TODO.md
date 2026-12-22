@@ -48,10 +48,10 @@ earlier items unblock or de-risk later ones.
       ([auto_trading/automated_trading.py:465](auto_trading/automated_trading.py#L465)). A real
       result object also unblocks run comparison, the optimizer, and serializing a run for the
       chart API.
-- [ ] **De-duplicate the aggregation block** copy-pasted between `PandasEngine.run` and
-      `SparkEngine.run` ([Backtest/engines.py:50](Backtest/engines.py#L50) and
-      [:177](Backtest/engines.py#L177)); it also calls `pd.concat` in a loop (O(n²) copying) -
-      collect to a list and concat once.
+- [x] **De-duplicate the aggregation block** copy-pasted between `PandasEngine.run` and
+      `SparkEngine.run`, which also called `pd.concat` in a loop (O(n²) copying). Fixed: both
+      call `_aggregate_results` in [Backtest/engines.py](Backtest/engines.py), which joins each
+      field once.
 - [x] **Vectorize the portfolio bar loop.** `Portfolio.run_portfolio`
       ([Backtest/portfolio.py](Backtest/portfolio.py)) did pandas label lookups per bar
       (`current_bar in ...index`, `.loc[current_bar, ...]`) inside the Python loop. Fixed: the
