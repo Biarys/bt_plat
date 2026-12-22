@@ -92,6 +92,13 @@ aggregate -> `Portfolio` -> `build_trade_list`.
    shows the summary. Per-trade `MFE` and `MAE` are found in `_find_excursions`
    ([Backtest/processing.py](Backtest/processing.py)), because they need each asset's prices.
 
+**Optimizer** ([Backtest/optimizer.py](Backtest/optimizer.py)) - `optimize(Strategy, reader,
+{"fast": [5, 10], "pct_invest": [0.1, 0.2]}, settings=..., sort_by="Net profit", workers=None)`
+runs every combination and returns one row per combination with the `summary["All"]` statistics.
+A parameter is a `Settings` field (changed with `replace`) or an attribute the strategy class
+sets, such as `fast = 5`, which `logic` reads as `self.fast`. The prices are read once; with
+`workers` the runs go to a process pool, so the strategy class must be importable.
+
 ### Writing a strategy
 
 Override `logic(self, current_asset, cond)` and assign boolean Series to the `Cond` dataclass

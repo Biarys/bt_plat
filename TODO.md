@@ -79,8 +79,14 @@ earlier items unblock or de-risk later ones.
       the forced close in Tier 0.
 - [ ] **Universe selection / ranking**, built on a resurrected `preprocessing()` hook.
       Ranking entries when cash is short is done (`cond.rank`).
-- [ ] **Optimizer** (grid search first, then random, then walk-forward) - depends on the
-      per-run config object above.
+- [x] **Optimizer**: grid search in [Backtest/optimizer.py](Backtest/optimizer.py), checked against
+      MultiCharts run 16.
+  - [ ] Random search.
+  - [ ] Walk-forward.
+  - [ ] Preloaded vs direct reading: `optimize` reads every asset up front and sends the prices
+        to each worker, so memory holds workers + 1 copies of the universe. A `preload=False`
+        option would pass the file reader instead, so each run reads one asset at a time, like
+        `run()`. Only helps the file readers (`hdf`, `csv_file`, `csv_files`), not `"at"`.
 - [ ] **Persistence layer**: store runs in a registry keyed by strategy + config hash.
 - [x] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
       tested on the real data in `Tests/AmiBroker/data`, next to the Excel baselines

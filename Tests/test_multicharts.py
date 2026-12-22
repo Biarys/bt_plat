@@ -42,10 +42,11 @@ def percent(size):
 
 class Cross(bt.Backtest):
     """SMA(5) and SMA(25) cross, long and short. Stops and targets are in ATRs."""
+    fast, slow = 5, 25
     fixed = trail = target = None
 
     def logic(self, current_asset, cond):
-        fast, slow = SMA(current_asset, C.CLOSE, 5)(), SMA(current_asset, C.CLOSE, 25)()
+        fast, slow = SMA(current_asset, C.CLOSE, self.fast)(), SMA(current_asset, C.CLOSE, self.slow)()
         cond.buy = fast > slow
         cond.short = fast < slow
         for size, trail in ((self.fixed, False), (self.trail, True)):

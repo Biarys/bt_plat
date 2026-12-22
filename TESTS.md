@@ -49,7 +49,8 @@ For run 9 put the stocks in alphabetical order in Portfolio Trader. The script l
 
 ## 1. Current features
 
-All 14 are exported and compared in `test_multicharts.py`. A tick means they match.
+All 15 are exported and compared in `test_multicharts.py`, except run 16, which is in
+`test_optimizer.py`. A tick means they match.
 
 - [x] **1. Close fills.** SMA cross, filled at the close of the signal bar.
       Checks signals, reversals and the trade still open at the end.
@@ -83,6 +84,11 @@ All 14 are exported and compared in `test_multicharts.py`. A tick means they mat
       bar plus 3 x ATR (minus for shorts). Made with `tests4.txt`, so the first bar of each file is
       dropped. Compared until 2025-11-13, when MultiCharts opens a DY trade that we skip because
       the cash doesn't cover it.
+- [x] **16. Optimizer.** Run 2 on AAPL with SMA 5, 10, 15 against 20, 25, 30. Made with
+      `tests4.txt`, so the first bar is dropped. `optimizer_16_AAPL.csv` has one row per pair
+      instead of trades. Net profit, gross profit and loss, profit factor and the numbers of
+      trades, wins and losses match for all 9 pairs. Its trade counts leave out the trade still
+      open at the end, like ours, and include break-even trades, which are neither wins nor losses.
 
 ## 2. Future features
 
@@ -101,9 +107,6 @@ every trade.
 - [x] **15. Margin.** Exported for DY and JPM. Run 2, long only, with 200% of equity per trade and
       margin 50%. Allow 2 shares of difference for JPM: MultiCharts bought one share less on
       1970-11-13, when the money was exactly enough, and later sizes follow from that.
-- [x] **16. Optimizer.** Exported for AAPL: run 2 with SMA 5, 10, 15 against 20, 25, 30.
-      `optimizer_16_AAPL.csv` has one row per pair instead of trades. Its net profit and number of trades
-      leave out the trade still open at the end.
 - [ ] **18. Forex or intraday.** Run 2 on one currency pair with fractional sizes. Needs a new data
       file, which has to be imported into both programs.
 - [x] **19. Account runs out.** Exported for DY. One short with 100% of equity, never closed.
