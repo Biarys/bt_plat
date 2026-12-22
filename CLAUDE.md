@@ -151,9 +151,8 @@ to IB contract fields.
   `DataReader` (now `ReaderFactory`) and reads `settings.account_number`,
   `settings.account_stop_use`, `settings.send_email` as module-level attributes that no longer
   exist on `Settings`. Expect to fix these before that module runs.
-- **`Backtest/config.py` is gitignored** and must be created locally - it supplies db
-  credentials for `database_stuff.py` and `sender_email` / `receiver_email` / `password` for
-  the email alerts in `auto_trading`.
+- **`Backtest/config.py` is gitignored** and must be created locally - it supplies
+  `sender_email` / `receiver_email` / `password` for the email alerts in `auto_trading`.
 - **Python 3.12+** is required by the pinned pandas 3.1.2 / numpy 2.5.5.
 - Tests validate against Excel baselines under `Tests/AmiBroker/trades/{Long,Short,Both}` exported
   from AmiBroker-style results; `Tests/AmiBroker/trades/Unused` holds retired baselines. The price

@@ -81,8 +81,7 @@ earlier items unblock or de-risk later ones.
       Ranking entries when cash is short is done (`cond.rank`).
 - [ ] **Optimizer** (grid search first, then random, then walk-forward) - depends on the
       per-run config object above.
-- [ ] **Persistence layer**: wire `database_stuff.py` into the actual pipeline; run registry
-      keyed by strategy + config hash.
+- [ ] **Persistence layer**: store runs in a registry keyed by strategy + config hash.
 - [x] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
       tested on the real data in `Tests/AmiBroker/data`, next to the Excel baselines
       (`Tests/AmiBroker/trades/{Long,Short,Both}`). So are the cash limit and ranking, including
@@ -158,8 +157,7 @@ earlier items unblock or de-risk later ones.
 
 ## Housekeeping (small, low-risk)
 
-- [ ] Remove the database password from the comment in `Backtest/database_stuff.py`. It is also in
-      the git history, so change it wherever it is used.
+- [x] Remove `Backtest/database_stuff.py` (unused, held a database password in a comment).
 - [x] Fix `Settings.read_from` default of `"csvFiles"`. Gone with the field.
 - [x] Fix the stale `__main__` block in [Backtest/platform_core.py](Backtest/platform_core.py).
 - [ ] `auto_trading/automated_trading.py` imports `DataReader` (renamed to `ReaderFactory`) and
