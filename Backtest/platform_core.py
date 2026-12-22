@@ -70,6 +70,7 @@ class Backtest():
 
     def run(self, data):
         logger.info(f"Running backtest '{self.name}'.")
+        self._warn_same_bar_open()
         try:
             self.runs_at = dt.now()
             if self.real_time:
@@ -81,7 +82,17 @@ class Backtest():
         except Exception as e:
             logger.exception(e)
             raise
-            
+
+    @staticmethod
+    def _warn_same_bar_open():
+        """Warns about fills at the open of the signal bar, which can introduce look-ahead bias."""
+        for side in ("buy", "sell", "short", "cover"):
+            if getattr(Settings, f"{side}_on") == C.OPEN and getattr(Settings, f"{side}_delay") == 0:
+                logger.warning(
+                    f"{side}_on='{C.OPEN}' with {side}_delay=0 might introduce look-ahead bias: "
+                    f"the order fills at the open of the bar that generated the signal, so the "
+                    f"rule must not use that bar's High, Low or Close.")
+
     def logic(self, data, cond):
         """
         Calculates trade signals. Should be overridden by subclasses.
