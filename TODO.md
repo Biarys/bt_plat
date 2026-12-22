@@ -52,11 +52,12 @@ earlier items unblock or de-risk later ones.
       `SparkEngine.run` ([Backtest/engines.py:50](Backtest/engines.py#L50) and
       [:177](Backtest/engines.py#L177)); it also calls `pd.concat` in a loop (O(n²) copying) -
       collect to a list and concat once.
-- [ ] **Vectorize the portfolio bar loop.** `Portfolio.run_portfolio`
-      ([Backtest/portfolio.py](Backtest/portfolio.py)) does pandas label lookups per bar
-      (`current_bar in ...index`, `.loc[current_bar, ...]`, `idx.get_loc`) inside a Python
-      loop that is inherently sequential but doesn't need pandas overhead per iteration.
-      Precompute dense numpy masks/arrays so the loop is numba-jittable.
+- [x] **Vectorize the portfolio bar loop.** `Portfolio.run_portfolio`
+      ([Backtest/portfolio.py](Backtest/portfolio.py)) did pandas label lookups per bar
+      (`current_bar in ...index`, `.loc[current_bar, ...]`) inside the Python loop. Fixed: the
+      frames are turned into numpy arrays of bars x assets once, before the loop. A six-stock
+      run went from 2.2 s to 0.33 s and the test suite from about 9 to 2.5 minutes. The loop
+      stays a loop, cash depends on every earlier trade. Numba isn't needed for now.
 - [ ] **Wire up or delete unused hooks/state:** `preprocessing()` is never called from
       anywhere; `universe_ranking`, `invested`, `cap_used` are initialized and never used;
       `stop_length`/`custom_stop_size` are read off the strategy instance but can't vary

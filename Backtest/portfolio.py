@@ -3,7 +3,7 @@ import pandas as pd
 import logging
 from Backtest import constants as C
 from Backtest.settings import Settings
-from Backtest.utils import _commission, _find_affected_assets, _roll_prev_value_np
+from Backtest.utils import _commission, _roll_prev_value_np
 
 logger = logging.getLogger(__name__)
 
@@ -41,16 +41,16 @@ class Portfolio:
 
     def run_portfolio(self, agg_trans_prices, agg_custom_stop, entry_rank):
         try:
-            close = self.close.values
-            for current_bar_int, current_bar in enumerate(self.idx):
-                # self.log.info(f"Processing {current_bar} - {current_bar_int+1}/{len(self.idx)}")
+            self._prepare_arrays(agg_trans_prices, agg_custom_stop, entry_rank)
+            close = self._close
+            for current_bar_int in range(len(self.idx)):
                 if current_bar_int > 0:
                     prev_bar = current_bar_int - 1
                     # value is still the previous close here, new positions are sized from it
                     for rolled in (self.avail_amount, self.value, self.weights):
                         _roll_prev_value_np(rolled, current_bar_int, prev_bar)
 
-                self._execute_trades(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank)
+                self._execute_trades(current_bar_int)
 
                 self.value[current_bar_int] = (
                     self.avail_amount[current_bar_int]
@@ -62,19 +62,37 @@ class Portfolio:
             logger.exception(f"Error in run_portfolio: {e}")
             raise
 
-    def _execute_trades(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank):
-        try:
-            logger.debug(f"Executing trades for {current_bar}")
-            # exits go first: on a reversal the old position has to be closed before the new one opens
-            self._close_positions(current_bar, current_bar_int, agg_trans_prices, late=False)
+    def _prepare_arrays(self, agg_trans_prices, agg_custom_stop, entry_rank):
+        """
+        Turns the frames into arrays of bars x assets, in the order of self.idx and self.keys.
+        A missing value means nothing happens to that asset on that bar.
+        """
+        dates = pd.DatetimeIndex(self.idx)
 
-            if (current_bar in entry_rank.index):
-                self._open_positions(current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank)
+        def dense(frame, dtype=float):
+            return frame.reindex(index=dates, columns=self.keys).to_numpy(dtype=dtype)
+
+        self._close = self.close.to_numpy(dtype=float)
+        self._buy, self._sell = dense(agg_trans_prices.buy_price), dense(agg_trans_prices.sell_price)
+        self._short, self._cover = dense(agg_trans_prices.short_price), dense(agg_trans_prices.cover_price)
+        late = dense(agg_trans_prices.late_exit, dtype=object)
+        self._late = {C.LONG: late == C.LONG, C.SHORT: late == C.SHORT}
+        self._rank = dense(entry_rank)
+        self._custom = dense(agg_custom_stop) if Settings.position_size_type == "custom" else None
+        self._has_entry = ~(np.isnan(self._buy) & np.isnan(self._short)).all(axis=1)
+
+    def _execute_trades(self, current_bar_int):
+        try:
+            # exits go first: on a reversal the old position has to be closed before the new one opens
+            self._close_positions(current_bar_int, late=False)
+
+            if self._has_entry[current_bar_int]:
+                self._open_positions(current_bar_int)
 
             # exits later in the bar, after entries at its open
-            self._close_positions(current_bar, current_bar_int, agg_trans_prices, late=True)
+            self._close_positions(current_bar_int, late=True)
         except Exception as e:
-            logger.exception(f"Error in _execute_trades for {current_bar}: {e}")
+            logger.exception(f"Error in _execute_trades for {self.idx[current_bar_int]}: {e}")
             raise
 
     @staticmethod
@@ -85,14 +103,14 @@ class Portfolio:
         """
         return np.where(shares < 0, shares * (price - 2 * entry_price), shares * price).sum()
 
-    def _open_positions(self, current_bar, current_bar_int, agg_trans_prices, agg_custom_stop, entry_rank):
+    def _open_positions(self, current_bar_int):
         """
         Opens this bar's longs and shorts, highest rank first. An entry that costs more than the
         amount left, commission included, is sized again from the equity left after today's exits
         so that the commission fits too, and skipped if it still doesn't fit. A later one can still open if it fits.
         """
         # entries are sized from the previous close's equity. Today's exits may have left less
-        prev_close = self.close.values[max(current_bar_int - 1, 0)]
+        prev_close = self._close[max(current_bar_int - 1, 0)]
         after_exits = self.avail_amount[current_bar_int] + self._position_value(
             self.weights[current_bar_int], prev_close, self.entry_price)
         to_invest = self.value[current_bar_int]
@@ -101,16 +119,17 @@ class Portfolio:
         if reduced <= 0:
             return
 
-        ranks = entry_rank.loc[current_bar].values
+        ranks = self._rank[current_bar_int]
         entries = []
         # side is 1 for long, -1 for short
-        for side, trans_prices in ((1, agg_trans_prices.buy_price), (-1, agg_trans_prices.short_price)):
-            if current_bar not in trans_prices.index:
+        for side, prices in ((1, self._buy), (-1, self._short)):
+            price_row = prices[current_bar_int]
+            affected_assets = ~np.isnan(price_row)
+            if not affected_assets.any():
                 continue
-            shares, affected_assets = self._position_sizer(to_invest, trans_prices, current_bar, agg_custom_stop)
-            price = trans_prices.loc[current_bar, affected_assets].values
-            fallback, _ = self._position_sizer(
-                reduced, trans_prices, current_bar, agg_custom_stop, include_fees=True)
+            price = price_row[affected_assets]
+            shares = self._position_sizer(to_invest, price, current_bar_int, affected_assets)
+            fallback = self._position_sizer(reduced, price, current_bar_int, affected_assets, include_fees=True)
             # a fixed share size is one number for all assets
             shares, fallback = np.broadcast_to(shares, price.shape), np.broadcast_to(fallback, price.shape)
             entries += zip(np.flatnonzero(affected_assets), [side] * len(price), shares, fallback, price)
@@ -143,24 +162,17 @@ class Portfolio:
         if current_bar_int == 0:
             return 0
         shares = self.weights[current_bar_int]
-        profit = shares * (self.close.values[current_bar_int - 1] - self.entry_price)
+        profit = shares * (self._close[current_bar_int - 1] - self.entry_price)
         return -profit[(shares < 0) & (profit < 0)].sum()
 
-    def _close_positions(self, current_bar, current_bar_int, agg_trans_prices, late):
+    def _close_positions(self, current_bar_int, late):
         """Closes this bar's exits: the late ones, or all others."""
-        late_exit = agg_trans_prices.late_exit
-        has_late = current_bar in late_exit.index
-        if late and not has_late:
-            return
-
-        for direction, trans_prices in ((C.LONG, agg_trans_prices.sell_price), (C.SHORT, agg_trans_prices.cover_price)):
-            if current_bar not in trans_prices.index:
+        for direction, prices in ((C.LONG, self._sell), (C.SHORT, self._cover)):
+            price_row = prices[current_bar_int]
+            affected_assets = ~np.isnan(price_row) & (self._late[direction][current_bar_int] == late)
+            if not affected_assets.any():
                 continue
-            affected_assets = _find_affected_assets(trans_prices, current_bar)
-            if has_late:
-                is_late = late_exit.loc[current_bar].values == direction
-                affected_assets = affected_assets & (is_late == late)
-            price = trans_prices.loc[current_bar, affected_assets].values
+            price = price_row[affected_assets]
 
             shares = self.weights[current_bar_int][affected_assets]
             fee = _commission(shares, price).sum()
@@ -169,14 +181,13 @@ class Portfolio:
             self.fees[current_bar_int] += fee
             self.weights[current_bar_int][affected_assets] = 0
 
-    def _position_sizer(self, port_value, trans_prices, current_bar, agg_custom_stop, include_fees=False):
+    def _position_sizer(self, port_value, price, current_bar_int, affected_assets, include_fees=False):
         """
-        Returns shares per affected asset and the mask of affected assets. With include_fees the
-        amount to invest has to cover the entry commission too. A fixed share size never changes.
+        Returns shares for each entry price. With include_fees the amount to invest has to cover
+        the entry commission too. A fixed share size never changes.
         """
-        affected_assets = _find_affected_assets(trans_prices, current_bar)
         if Settings.position_size_type == "share":
-            return Settings.position_size_value, affected_assets
+            return Settings.position_size_value
 
         # $ amount
         if Settings.position_size_type == "pct":
@@ -184,19 +195,17 @@ class Portfolio:
         elif Settings.position_size_type == "amount":
             to_invest = Settings.position_size_value
         elif Settings.position_size_type == "custom":
-            to_invest = agg_custom_stop.loc[current_bar, affected_assets] * port_value
+            to_invest = self._custom[current_bar_int][affected_assets] * port_value
 
-        price = trans_prices.loc[current_bar, affected_assets]
         shares = to_invest / price
         if include_fees:
             # the commission is the larger of two amounts, so there has to be room for both
             with_minimum = (to_invest - Settings.commission_min) / price
             with_rate = to_invest / (price * (1 + Settings.commission_pct) + Settings.commission_per_share)
-            shares = np.minimum(with_minimum, with_rate).clip(lower=0)
+            shares = np.maximum(np.minimum(with_minimum, with_rate), 0)
 
-        rounded = shares.mul(10**Settings.round_to_decimals).apply(np.floor).div(
-            10**Settings.round_to_decimals)
-        return rounded, affected_assets
+        scale = 10**Settings.round_to_decimals
+        return np.floor(shares * scale) / scale
 
     def _generate_equity_curve(self):
         logger.info("Generating equity curve")
