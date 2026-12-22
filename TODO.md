@@ -56,10 +56,10 @@ earlier items unblock or de-risk later ones.
       frames are turned into numpy arrays of bars x assets once, before the loop. A six-stock
       run went from 2.2 s to 0.33 s and the test suite from about 9 to 2.5 minutes. The loop
       stays a loop, cash depends on every earlier trade. Numba isn't needed for now.
-- [ ] **Wire up or delete unused hooks/state:** `preprocessing()` is never called from
-      anywhere; `universe_ranking`, `invested`, `cap_used` are initialized and never used;
-      `stop_length`/`custom_stop_size` are read off the strategy instance but can't vary
-      per-asset.
+- [x] **Delete unused hooks/state:** `preprocessing()`, `stop_length`, `universe_ranking`,
+      `Backtest.data`, `invested`, `cap_used`, `profit` and unused helpers in `utils.py`.
+      `custom_stop_size` stays: it is the per-bar size for `position_size_type="custom"`, one
+      Series for all assets, so it still can't vary per asset.
 - [ ] **Fix the `Indicator` return-type ambiguity.** `SMA(data, "Close", 5)` returns a Series;
       `SMA(data, ["Close"], 5)` returns a DataFrame - `main.py` and `platform_core.py`'s own
       `__main__` block disagree on which form to use. Commit to Series, validate at the engine
@@ -77,7 +77,8 @@ earlier items unblock or de-risk later ones.
 - [ ] **Margin**: every long is paid in full today. With borrowed money, losses on open longs
       also have to reduce what can be spent, next to `Portfolio._open_short_losses`. Belongs with
       the forced close in Tier 0.
-- [ ] **Universe selection / ranking**, built on a resurrected `preprocessing()` hook.
+- [ ] **Universe selection / ranking**, needs a hook that sees all assets before `logic`
+      (the unused `preprocessing()` was deleted).
       Ranking entries when cash is short is done (`cond.rank`).
 - [x] **Optimizer**: grid search in [Backtest/optimizer.py](Backtest/optimizer.py), checked against
       MultiCharts run 16.

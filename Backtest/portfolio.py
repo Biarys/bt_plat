@@ -27,10 +27,7 @@ class Portfolio:
         self.value[0] = self.settings.start_amount
         self.avail_amount = np.array([0]*len(idx), dtype=float)
         self.avail_amount[0] = self.settings.start_amount
-        self.profit = pd.DataFrame()
-        self.invested = pd.DataFrame()
         self.fees = np.zeros(len(idx))
-        self.cap_used = pd.DataFrame()
         self.equity_curve = pd.DataFrame()
         self.start_amount = self.settings.start_amount
         # bars an asset has no data for are valued at its last known close

@@ -1,12 +1,7 @@
-import pandas as pd
 import Backtest.platform_core as bt
 from Backtest.indicators import SMA
 
 class StrategySMALong(bt.Backtest):
-        def __init__(self, name, **kwargs):
-            super().__init__(name, **kwargs)
-            self.stop_length = pd.DataFrame()
-
         def logic(self, current_asset, cond):
             
             sma5 = SMA(current_asset, "Close", 5)

@@ -102,8 +102,7 @@ sets, such as `fast = 5`, which `logic` reads as `self.fast`. The prices are rea
 ### Writing a strategy
 
 Override `logic(self, current_asset, cond)` and assign boolean Series to the `Cond` dataclass
-([Backtest/processing.py](Backtest/processing.py)); nothing is returned. Optional hooks:
-`preprocessing(data)` (runs once, before any asset - for cross-sectional ranking) and
+([Backtest/processing.py](Backtest/processing.py)); nothing is returned. Optional hook:
 `postprocessing(data, cond)` (runs right after `logic`, for stops/take-profits). `Cond` also
 carries `apply_stop(C.BUY | C.SHORT, current_asset, stop_length, trail=False)`, which registers a
 fixed or trailing stop. Stops are evaluated later, in `generate_trade_signals`, because they

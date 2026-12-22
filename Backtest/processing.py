@@ -402,12 +402,10 @@ def generate_trades(rep, all_merged, trans_prices_dict, bar_exits):
 @dataclass
 class AggTrades:
     """
-    Aggregate version of Trades. Contains trades, weights, in_trade_price, priceFluctuation in dollars
+    Aggregate version of Trades. Contains trades and priceFluctuation in dollars
     """
     trades: pd.DataFrame = field(default_factory=pd.DataFrame)
-    weights: pd.DataFrame = field(default_factory=pd.DataFrame)
     price_fluctuation_dollar: pd.DataFrame = field(default_factory=pd.DataFrame)
-    in_trade_price_fluc: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 @dataclass
 class SingleAssetResult:
@@ -424,7 +422,6 @@ class SingleAssetResult:
     close: pd.DataFrame = field(default_factory=pd.DataFrame)
     trades: pd.DataFrame = field(default_factory=pd.DataFrame)
     custom_stop: pd.DataFrame = field(default_factory=pd.DataFrame)
-    stop_length: pd.DataFrame = field(default_factory=pd.DataFrame)
     entry_rank: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 @dataclass

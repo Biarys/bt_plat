@@ -24,17 +24,13 @@ class Backtest():
     def __init__(self, name="Test", real_time=False, settings=None):
         self.name = name
         self.settings = Settings() if settings is None else settings
-        self.data = {}
         self.runs_at = dt.now() # for logging and data prep purposes. Gets updated when self.run() is called
         self.agg_trans_prices = AggTransPrice()
         self.agg_trades = AggTrades()
         self.agg_custom_stop = pd.DataFrame()
-        self.agg_stop_length = pd.DataFrame()
-        self.stop_length = pd.DataFrame()
         self.custom_stop_size = None
         self.trade_list = None
         self._statistics = None
-        self.universe_ranking = pd.DataFrame()
         self.real_time = real_time
         self.keys = None
         if self.settings.backtest_engine.lower() == "pandas":
@@ -42,17 +38,6 @@ class Backtest():
         else:
             self.engine = SparkEngine(self)
         
-    def preprocessing(self, data):
-        """
-        Called once before running through the data.
-        Should be used to generate values that need to be known prior running logic such as ranking among asset classes.
-        For example, if we want to know top 10 momentum stocks every month or highest stocks above 200 MA, this data can be generated at this stage.
-
-        Inputs: self + all data that will be used for the backtest
-        """
-        logger.info("Preprocessing started.")
-        return "break"
-
     def postprocessing(self, data, conditions):
         """
         Called right after logic.
@@ -128,7 +113,6 @@ class Backtest():
             self.agg_trans_prices.late_exit = results["late_exit"]
             self.agg_trades.price_fluctuation_dollar = results["price_fluctuation_dollar"]
             self.agg_trades.trades = results["trades"]
-            self.agg_stop_length = results["stop_length"]
             if "custom_stop" in results:
                 self.agg_custom_stop = results["custom_stop"]
             

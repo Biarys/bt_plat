@@ -3,7 +3,7 @@ import logging
 import pandas as pd
 
 from Backtest.processing import Repeater, Cond, SingleAssetResult, generate_trade_signals, match_trans_prices, match_entry_ranks, generate_trades
-from Backtest.utils import _find_df, _prep_and_agg_custom_stops
+from Backtest.utils import _prep_and_agg_custom_stops
 from Backtest import constants as C
 
 
@@ -11,8 +11,8 @@ logger = logging.getLogger(__name__)
 # per-asset results that are joined side by side, one column per asset
 _COLUMNS = ["buy_price", "sell_price", "short_price", "cover_price", "late_exit",
             "price_fluctuation_dollar", "close", "entry_rank"]
-# only set for some strategies, so they can be empty
-_OPTIONAL_COLUMNS = ["stop_length", "custom_stop"]
+# only set with position_size_type "custom", so it can be empty
+_OPTIONAL_COLUMNS = ["custom_stop"]
 
 
 def _aggregate_results(results):
@@ -57,7 +57,7 @@ class PandasEngine(Engine):
             for name in data.keys:
                 logger.info(f"Processing {name} with PandasEngine.")
                 _current_asset_tuple = data.read_data(name)
-                res = PandasEngine._processing(_current_asset_tuple, self.bt.settings, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size, self.bt.stop_length)
+                res = PandasEngine._processing(_current_asset_tuple, self.bt.settings, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size)
                 results.append(res)
                 
             return _aggregate_results(results)
@@ -66,7 +66,7 @@ class PandasEngine(Engine):
             raise
 
     @staticmethod
-    def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None, stop_length=pd.DataFrame()): #for single asset
+    def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None): #for single asset
         """
         Pure function:
         Loop through files -> Generate signals -> Find transaction prices -> Match buys and sells
@@ -104,7 +104,6 @@ class PandasEngine(Engine):
                 price_fluctuation_dollar=trades_dict["price_fluctuation_dollar"],
                 close=current_asset[C.CLOSE].rename(name),
                 trades=trades_dict["trades"],
-                stop_length=stop_length,
                 entry_rank=match_entry_ranks(rep, local_cond.rank, trans_prices_dict)
             )
 
@@ -131,7 +130,6 @@ class SparkEngine(Engine):
                 .getOrCreate()
             sc = spark.sparkContext
             
-            # Since preprocessing might need to break, execute it on driver
             logger.info("Distributing Backtest task over Spark cluster.")
             
             # Distribute keys to cluster.
@@ -142,7 +140,6 @@ class SparkEngine(Engine):
             logic_func = self.bt.logic
             postprocessing_func = self.bt.postprocessing
             custom_size = self.bt.custom_stop_size
-            stop_len = self.bt.stop_length
             # pickled with map_logic, so the workers get this run's settings
             settings = self.bt.settings
 
@@ -155,7 +152,6 @@ class SparkEngine(Engine):
                     logic_func,
                     postprocessing_func,
                     custom_size,
-                    stop_len
                 )
             
             # Execute on cluster

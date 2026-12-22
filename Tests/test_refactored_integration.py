@@ -27,10 +27,6 @@ def compdf(x,y):
 ENGINE = "pandas"
 
 class StrategySMALong(bt.Backtest):
-        def __init__(self, name, **kwargs):
-            super().__init__(name, **kwargs)
-            self.stop_length = pd.DataFrame()
-
         def logic(self, current_asset, cond):
             
             sma5 = SMA(current_asset, "Close", 5)
@@ -40,9 +36,6 @@ class StrategySMALong(bt.Backtest):
             cond.sell = sma5() < sma25()
 
 class StrategySMAShort(bt.Backtest):
-        def __init__(self, name, **kwargs):
-            super().__init__(name, **kwargs)
-            self.stop_length = pd.DataFrame()
         def logic(self, current_asset, cond):
             
             sma5 = SMA(current_asset, "Close", 5)
