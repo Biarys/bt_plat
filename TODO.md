@@ -67,7 +67,8 @@ earlier items unblock or de-risk later ones.
 
 - [x] **Statistics**: CAGR, Sharpe/Sortino, max drawdown + duration, time in market, win rate,
       profit factor, MAE/MFE, monthly returns table. In `Backtest/statistics.py`.
-- [ ] **Benchmark comparison** in the statistics, e.g. against buy and hold.
+- [x] **Benchmark comparison**: buy and hold of the run's assets in the `Benchmark` column of
+      the summary, or of any price Series with `result.with_benchmark(prices)`.
 - [ ] **Cost model**: short borrow, interest on idle cash, maximum commission per order.
       Per-share, percentage and minimum commission, slippage and spread are done.
 - [ ] **Margin**: every long is paid in full today. With borrowed money, losses on open longs

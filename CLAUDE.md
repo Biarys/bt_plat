@@ -93,7 +93,10 @@ aggregate -> `Portfolio` -> `build_trade_list` -> `BacktestResult`.
 8. **Statistics** ([Backtest/statistics.py](Backtest/statistics.py)) - `result.statistics` is
    calculated from the trade list and the equity curve when first used: `summary` (All, Long,
    Short), `by_symbol`, `monthly`, `annual`, `monthly_table`, `drawdown`. `print(result.statistics)`
-   shows the summary. Per-trade `MFE` and `MAE` are found in `_find_excursions`
+   shows the summary. Its `Benchmark` column buys the run's assets in equal parts on their first
+   close and holds them (fractional shares, no costs), and `Excess return` is All's total return
+   minus the benchmark's; `statistics.benchmark` is its equity curve. `result.with_benchmark(prices)`
+   gives the same statistics against one price Series, such as an index. Per-trade `MFE` and `MAE` are found in `_find_excursions`
    ([Backtest/processing.py](Backtest/processing.py)), because they need each asset's prices.
 
 **Optimizer** ([Backtest/optimizer.py](Backtest/optimizer.py)) - `optimize(Strategy, reader,

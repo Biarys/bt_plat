@@ -17,6 +17,9 @@ class Statistics:
     - annual:        the same per year
     - monthly_table: monthly returns, a row per year and a column per month
     - drawdown:      distance of equity from its highest value so far, in $ and as a fraction
+    - benchmark:     equity of buying and holding benchmark_close, see _buy_and_hold. Its
+                     equity statistics are the Benchmark column of summary, and "Excess return"
+                     is the total return of All minus the benchmark's. None without benchmark_close
 
     Trades that are still open count in the equity curve, but not in the trade statistics, except
     for "Open trades" and "Open profit". Trades skipped because cash ran short don't count.
@@ -26,8 +29,9 @@ class Statistics:
         - equity: Series with the portfolio value at each bar's close
         - in_market: boolean array, whether there was a position on each bar
         - start_amount: portfolio value before the first bar
+        - benchmark_close: optional DataFrame of closes, a column per asset, on the dates of equity
     """
-    def __init__(self, trade_list, equity, in_market, start_amount):
+    def __init__(self, trade_list, equity, in_market, start_amount, benchmark_close=None):
         trades = trade_list[trade_list[C.WEIGHT] > 0]
         self.drawdown = _drawdown(equity, start_amount)
         self.monthly = _periods(equity, start_amount, "M")
@@ -39,6 +43,15 @@ class Statistics:
             C.LONG: _trade_statistics(trades[trades[C.DIRECTION] == C.LONG]),
             C.SHORT: _trade_statistics(trades[trades[C.DIRECTION] == C.SHORT]),
         }, dtype=float)
+        self.benchmark = None
+        if benchmark_close is not None:
+            self.benchmark, held = _buy_and_hold(benchmark_close, start_amount)
+            drawdown = _drawdown(self.benchmark, start_amount)
+            monthly = _periods(self.benchmark, start_amount, "M")
+            self.summary["Benchmark"] = pd.Series(
+                _equity_statistics(self.benchmark, drawdown, monthly, held, start_amount), dtype=float)
+            self.summary.loc["Excess return", "All"] = (
+                self.summary.loc["Total return", "All"] - self.summary.loc["Total return", "Benchmark"])
         by_symbol = {symbol: _trade_statistics(group) for symbol, group in trades.groupby(C.SYMBOL)}
         self.by_symbol = pd.DataFrame.from_dict(
             by_symbol, orient="index", columns=list(_trade_statistics(trades)), dtype=float)
@@ -50,6 +63,23 @@ class Statistics:
 def _divide(a, b):
     """A ratio without a denominator is unknown, not an error."""
     return a / b if b else np.nan
+
+
+def _buy_and_hold(close, start_amount):
+    """
+    Equity of start_amount split evenly over the assets in close, each bought at its first close
+    and held to the end, never rebalanced. Shares are fractional and there are no costs. The part
+    for an asset that starts later stays cash until its first bar. A close of 0 or a missing one
+    counts as no data yet. Returns the equity and whether anything is held on each bar.
+    """
+    close = close.where(close > 0).ffill()
+    close = close.loc[:, close.notna().any()]
+    if close.empty:
+        return pd.Series(float(start_amount), index=close.index, name="Benchmark"), np.zeros(len(close), bool)
+    part = start_amount / close.shape[1]
+    shares = part / close.bfill().iloc[0]
+    value = (close * shares).fillna(part)
+    return value.sum(axis=1).rename("Benchmark"), close.notna().any(axis=1).to_numpy()
 
 
 def _drawdown(equity, start_amount):

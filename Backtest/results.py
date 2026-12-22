@@ -36,11 +36,26 @@ class BacktestResult:
 
     @cached_property
     def statistics(self):
-        """Statistics of the run. Calculated when first used."""
+        """
+        Statistics of the run, with a benchmark of the run's own assets bought in equal parts and
+        held. Calculated when first used.
+        """
+        return self._statistics(self.portfolio.close)
+
+    def with_benchmark(self, prices):
+        """
+        Statistics of the run against buying and holding prices, a Series of closes such as an
+        index, with the whole start amount. Missing dates take the last price before them.
+        """
+        dates = self.portfolio.close.index
+        return self._statistics(prices.reindex(dates.union(prices.index)).ffill().reindex(dates).to_frame())
+
+    def _statistics(self, benchmark_close):
         portfolio = self.portfolio
         # a position opened and stopped out on one bar is only in entry_shares
         in_market = ((portfolio.weights != 0) | (portfolio.entry_shares != 0)).any(axis=1)
-        return Statistics(self.trade_list, portfolio.equity_curve, in_market, portfolio.start_amount)
+        return Statistics(self.trade_list, portfolio.equity_curve, in_market, portfolio.start_amount,
+                          benchmark_close)
 
 
 def build_trade_list(trades, idx, keys, entry_shares, settings, last_dates) -> pd.DataFrame:

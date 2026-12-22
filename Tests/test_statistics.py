@@ -77,7 +77,7 @@ class TestReports(unittest.TestCase):
                     # MultiCharts shows the profit factor with a minus if the result is a loss
                     if our_name == "Profit factor":
                         expected = expected.abs()
-                    self.close(stats.summary.loc[our_name], expected, ERROR[run])
+                    self.close(stats.summary.loc[our_name, ["All", "Long", "Short"]], expected, ERROR[run])
 
     def test_symbols(self):
         for run, (_, _, stats) in self.results.items():
@@ -304,6 +304,52 @@ class TestSmallCases(unittest.TestCase):
         self.assertEqual(second.statistics.summary.loc["Net profit", "All"], 40)
         self.assertEqual(first.settings.position_size_value, 10)
         self.assertFalse(hasattr(s, "trade_list"))
+
+
+
+class Signals(bt.Backtest):
+    """Buys on the first bar and sells on the second, for every asset."""
+    def logic(self, current_asset, cond):
+        bars = pd.Series(range(len(current_asset)), current_asset.index)
+        cond.buy, cond.sell = bars == 0, bars == 1
+
+
+class TestBenchmark(unittest.TestCase):
+    def run_assets(self, assets, start_amount=100):
+        s = Signals("benchmark", settings=settings_for(
+            {"start_amount": start_amount, "position_size_type": "share", "position_size_value": 1}))
+        return s.run(ReaderFactory("at", assets))
+
+    def test_one_asset(self):
+        result = self.run_assets({"X": TestSmallCases.flat([10, 12, 9, 15])})
+        stats = result.statistics
+        np.testing.assert_allclose(stats.benchmark, [100, 120, 90, 150])
+        summary = stats.summary
+        self.assertAlmostEqual(summary.loc["Total return", "Benchmark"], 0.5)
+        self.assertAlmostEqual(summary.loc["Max drawdown", "Benchmark"], -30)
+        self.assertAlmostEqual(summary.loc["Time in market", "Benchmark"], 1)
+        # one share bought at 10 and sold at 12
+        self.assertAlmostEqual(summary.loc["Excess return", "All"], 0.02 - 0.5)
+        self.assertTrue(summary.loc["Net profit":, "Benchmark"].isna().all())
+
+    def test_an_asset_that_starts_later_waits_as_cash(self):
+        x = TestSmallCases.flat([10, 20, 20, 20])
+        y = TestSmallCases.flat([5, 10], start=x.index[2])
+        stats = self.run_assets({"X": x, "Y": y}).statistics
+        # 50 buys 5 X at 10, the other 50 stays cash until it buys 10 Y at 5
+        np.testing.assert_allclose(stats.benchmark, [100, 150, 150, 200])
+        self.assertAlmostEqual(stats.summary.loc["Total return", "Benchmark"], 1)
+
+    def test_custom_benchmark(self):
+        result = self.run_assets({"X": TestSmallCases.flat([10, 12, 9, 15])})
+        dates = result.portfolio.close.index
+        # the third date is missing and takes the second's price, the first is before the run
+        index = pd.Series([1, 40, 50, 60], index=[dates[0] - pd.Timedelta(days=3), dates[0], dates[1], dates[3]])
+        stats = result.with_benchmark(index)
+        np.testing.assert_allclose(stats.benchmark, [100, 125, 125, 150])
+        self.assertAlmostEqual(stats.summary.loc["Total return", "Benchmark"], 0.5)
+        # the default stays the run's own assets
+        np.testing.assert_allclose(result.statistics.benchmark, [100, 120, 90, 150])
 
 
 if __name__ == "__main__":
