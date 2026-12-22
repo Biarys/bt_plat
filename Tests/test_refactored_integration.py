@@ -6,7 +6,7 @@ import unittest
 
 sys.path.append(sys.path[0] + "/..")
 import Backtest.platform_core as bt
-from Backtest.settings import Settings as settings
+from Backtest.settings import Settings
 from Backtest.indicators import SMA
 from Backtest.data_reader import ReaderFactory
 
@@ -23,9 +23,12 @@ def compdf(x,y):
         except:
             return pd.concat([x, y]).loc[x.index.symmetric_difference(y.index)]
 
+# running this file directly uses Spark instead
+ENGINE = "pandas"
+
 class StrategySMALong(bt.Backtest):
-        def __init__(self, name):
-            super().__init__(name)
+        def __init__(self, name, **kwargs):
+            super().__init__(name, **kwargs)
             self.stop_length = pd.DataFrame()
 
         def logic(self, current_asset, cond):
@@ -37,8 +40,8 @@ class StrategySMALong(bt.Backtest):
             cond.sell = sma5() < sma25()
 
 class StrategySMAShort(bt.Backtest):
-        def __init__(self, name):
-            super().__init__(name)
+        def __init__(self, name, **kwargs):
+            super().__init__(name, **kwargs)
             self.stop_length = pd.DataFrame()
         def logic(self, current_asset, cond):
             
@@ -87,15 +90,9 @@ def run_strategy_test(strategy_class, baseline_path, data_path, is_portfolio):
     baseline = pd.read_excel(baseline_path, sheet_name="Tests")
     baseline["Ex. date"] = baseline["Ex. date"].astype(str)
     
-    settings.read_from_csv_path = data_path
-    if is_portfolio:
-        settings.read_from = "csv_files"
-    else:
-        settings.read_from = "csv_file"
+    data = ReaderFactory("csv_files" if is_portfolio else "csv_file", data_path)
 
-    data = ReaderFactory(settings.read_from, settings.read_from_csv_path)
-    
-    s = strategy_class("Test_SMA")
+    s = strategy_class("Test_SMA", settings=Settings(backtest_engine=ENGINE))
     s.run(data)
     
     s.trade_list = format_trade_list(s.trade_list)
@@ -154,5 +151,5 @@ class TestRefactoredSMA(unittest.TestCase):
 
 
 if __name__=="__main__":
-    settings.backtest_engine = "spark"
+    ENGINE = "spark"
     unittest.main()

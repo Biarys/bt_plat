@@ -18,19 +18,19 @@ Add or remove packages with `uv add` / `uv remove`:
 uv sync
 ```
 
-Run a backtest: write a strategy subclass, set `Settings`, build a reader, call `run()`.
+Run a backtest: write a strategy subclass, give it `Settings`, build a reader, call `run()`.
 `main.py` holds a sample strategy but has no entry point of its own - drive it from your own
 script or a REPL:
 
 ```python
+from Backtest.log import setup_log
 from Backtest.settings import Settings
 from Backtest.data_reader import ReaderFactory
 from main import StrategySMALong
 
-Settings.read_from = "csv_files"                 # hdf | csv_file | csv_files | at
-Settings.read_from_csv_path = "Tests/AmiBroker/data"
-s = StrategySMALong("MyRun")
-s.run(ReaderFactory(Settings.read_from, Settings.read_from_csv_path))
+setup_log("LOGS")                                # optional: console + LOGS/file.log
+s = StrategySMALong("MyRun", settings=Settings(buy_on="Open", buy_delay=1))
+s.run(ReaderFactory("csv_files", "Tests/AmiBroker/data"))   # hdf | csv_file | csv_files | at
 print(s.trade_list)
 print(s.statistics)
 ```
@@ -40,7 +40,7 @@ Tests (must run from the repo root - baseline paths are built from `os.getcwd()`
 ```bash
 uv run python -m unittest Tests.test_refactored_integration -v      # all, pandas engine
 uv run python -m unittest Tests.test_refactored_integration.TestRefactoredSMA.test_portfolio_strategies
-uv run python Tests/test_refactored_integration.py                  # NOTE: forces Settings.backtest_engine = "spark"
+uv run python Tests/test_refactored_integration.py                  # NOTE: runs it with backtest_engine="spark"
 ```
 
 `Tests/` has no `__init__.py`, so `unittest discover -s Tests` fails; use the dotted module
@@ -61,7 +61,7 @@ uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
 aggregate -> `Portfolio` -> `build_trade_list`.
 
 1. **Read** ([Backtest/data_reader.py](Backtest/data_reader.py)) - `ReaderFactory` picks a
-   `BaseReader` subclass by `Settings.read_from`. Every reader exposes `.keys` (asset names)
+   `BaseReader` subclass by its first argument. Every reader exposes `.keys` (asset names)
    and `.read_data(key) -> (name, DataFrame)` with a `Date` DatetimeIndex and OHLCV columns.
    `run()` expects the `ReaderFactory` object itself, not a dict of frames.
 2. **Per-asset processing** ([Backtest/engines.py](Backtest/engines.py)) -
@@ -74,7 +74,7 @@ aggregate -> `Portfolio` -> `build_trade_list`.
    turns raw boolean conditions into edge-triggered signals, applies the `*_delay` shifts, and
    merges long and short legs into `all_merged` (a `Long` and a `Short` column holding
    Buy/Sell/Short/Cover strings). `match_trans_prices` looks up the fill price on the
-   `Settings.*_on` column at each signal date; `generate_trades` pairs entries with exits and
+   `settings.*_on` column at each signal date; `generate_trades` pairs entries with exits and
    computes `price_fluctuation_dollar`.
 4. **Aggregation** - each engine concatenates the per-asset results column-wise into DataFrames
    indexed by date with one column per asset, returned as a plain dict.
@@ -82,7 +82,7 @@ aggregate -> `Portfolio` -> `build_trade_list`.
 5. **Portfolio** ([Backtest/portfolio.py](Backtest/portfolio.py)) - the only bar-by-bar loop.
    Rolls weights/cash/value forward, executes buy/sell/short/cover on dates present in the
    transaction-price indexes, sizes positions via `_position_sizer`
-   (`Settings.position_size_type`: `pct` | `share` | `amount` | `custom`), and builds the
+   (`settings.position_size_type`: `pct` | `share` | `amount` | `custom`), and builds the
    equity curve. Weights are a numpy array of **share counts** (negative for shorts).
 6. **Results** ([Backtest/results.py](Backtest/results.py)) - `build_trade_list` joins trades
    to portfolio weights and produces the final per-trade P&L DataFrame on `self.trade_list`.
@@ -122,10 +122,17 @@ code still has literals).
 
 ### Settings
 
-[Backtest/settings.py](Backtest/settings.py) is a plain class of class attributes - global
-mutable state read at various points during a run, not passed around. Mutate it before
-constructing the strategy (`backtest_engine` is read in `Backtest.__init__`) and before calling
-`run()`. Tests mutate it globally, so test ordering can matter.
+[Backtest/settings.py](Backtest/settings.py) is a frozen dataclass, one instance per run:
+`Strategy("name", settings=Settings(...))`, default `Settings()`. It is checked when it is made,
+and can't change afterwards; use `dataclasses.replace` for a variant. It reaches every step as
+an argument: `rep.settings` in `processing.py`, `Portfolio(..., settings)`,
+`build_trade_list(..., settings, ...)`, `_commission` / `_fill_price`, and as an argument of
+`PandasEngine._processing`, which also sends it to Spark workers inside the pickled map function.
+Nothing reads a global, so new code must pass it along too. A strategy subclass with its own
+`__init__` must accept `**kwargs` and pass them to `super().__init__`.
+
+Logging is not set up by `Backtest`: call `setup_log(folder)` from
+[Backtest/log.py](Backtest/log.py) once in a script. Without it only warnings and errors show.
 
 ### Live trading
 
@@ -135,7 +142,7 @@ then in `run_strategy` re-instantiates the strategy each cycle with `real_time=T
 diffs the resulting open trades against live IB positions/orders to place market orders.
 `real_time=True` routes data through `prepare_data()`, which aggregates intraday bars into
 daily candles and drops the incomplete last bar when
-`Settings.use_complete_candles_only`. `auto_trading/mapping.json` maps `SYMBOL.CURRENCY` keys
+`settings.use_complete_candles_only`. `auto_trading/mapping.json` maps `SYMBOL.CURRENCY` keys
 to IB contract fields.
 
 ## Gotchas
@@ -143,11 +150,7 @@ to IB contract fields.
 - **`auto_trading` is stale** relative to the recent backtest refactor: it imports
   `DataReader` (now `ReaderFactory`) and reads `settings.account_number`,
   `settings.account_stop_use`, `settings.send_email` as module-level attributes that no longer
-  exist on the `Settings` class. Expect to fix these before that module runs.
-- **`Settings.read_from` defaults to `"csvFiles"`**, which `ReaderFactory` rejects; valid keys
-  are `hdf`, `csv_file`, `csv_files`, `at`. The `__main__` block in
-  [Backtest/platform_core.py](Backtest/platform_core.py) is likewise stale (uses `"csvFile"`
-  and passes `data.data`).
+  exist on `Settings`. Expect to fix these before that module runs.
 - **`Backtest/config.py` is gitignored** and must be created locally - it supplies db
   credentials for `database_stuff.py` and `sender_email` / `receiver_email` / `password` for
   the email alerts in `auto_trading`.

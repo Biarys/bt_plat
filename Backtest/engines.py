@@ -2,7 +2,6 @@ from abc import ABC, abstractmethod
 import logging
 import pandas as pd
 
-from Backtest.settings import Settings
 from Backtest.processing import Repeater, Cond, SingleAssetResult, generate_trade_signals, match_trans_prices, match_entry_ranks, generate_trades
 from Backtest.utils import _find_df, _prep_and_agg_custom_stops
 from Backtest import constants as C
@@ -58,7 +57,7 @@ class PandasEngine(Engine):
             for name in data.keys:
                 logger.info(f"Processing {name} with PandasEngine.")
                 _current_asset_tuple = data.read_data(name)
-                res = PandasEngine._processing(_current_asset_tuple, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size, self.bt.stop_length)
+                res = PandasEngine._processing(_current_asset_tuple, self.bt.settings, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size, self.bt.stop_length)
                 results.append(res)
                 
             return _aggregate_results(results)
@@ -67,7 +66,7 @@ class PandasEngine(Engine):
             raise
 
     @staticmethod
-    def _processing(data, logic_func, postprocessing_func, custom_stop_size=None, stop_length=pd.DataFrame()): #for single asset
+    def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None, stop_length=pd.DataFrame()): #for single asset
         """
         Pure function:
         Loop through files -> Generate signals -> Find transaction prices -> Match buys and sells
@@ -88,7 +87,7 @@ class PandasEngine(Engine):
             local_cond._combine() # combine all conds into all
             ################################
 
-            rep = Repeater(current_asset, name, local_cond.all_, local_cond.stops, local_cond.targets)
+            rep = Repeater(current_asset, name, local_cond.all_, local_cond.stops, local_cond.targets, settings)
 
             # find trade_signals and trans_prices for an asset
             all_merged, bar_exits = generate_trade_signals(rep)
@@ -109,7 +108,7 @@ class PandasEngine(Engine):
                 entry_rank=match_entry_ranks(rep, local_cond.rank, trans_prices_dict)
             )
 
-            if Settings.position_size_type == "custom":
+            if settings.position_size_type == "custom":
                  res.custom_stop = _prep_and_agg_custom_stops(pd.DataFrame(), custom_stop_size, name)
             
             return res
@@ -144,18 +143,15 @@ class SparkEngine(Engine):
             postprocessing_func = self.bt.postprocessing
             custom_size = self.bt.custom_stop_size
             stop_len = self.bt.stop_length
-            # workers are separate processes that import Settings with its default values
-            settings = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
+            # pickled with map_logic, so the workers get this run's settings
+            settings = self.bt.settings
 
             def map_logic(name):
-                # all of them every time, because a worker can be reused by a later run
-                for key, value in settings.items():
-                    setattr(Settings, key, value)
-
                 # We do the read locally on the worker
                 _current_asset_tuple = data.read_data(name)
                 return PandasEngine._processing(
                     _current_asset_tuple,
+                    settings,
                     logic_func,
                     postprocessing_func,
                     custom_size,

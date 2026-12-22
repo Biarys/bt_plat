@@ -10,7 +10,6 @@ import os
 import sys
 import unittest
 from concurrent.futures import ProcessPoolExecutor
-from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -22,7 +21,7 @@ from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from Backtest.settings import Settings
 from Backtest.statistics import Statistics
-from test_multicharts import AT_CLOSE, AT_NEXT_OPEN, DEFAULTS, OPEN_TO_CLOSE, RUNS, STOCKS, load_prices
+from test_multicharts import AT_CLOSE, AT_NEXT_OPEN, OPEN_TO_CLOSE, RUNS, STOCKS, load_prices
 
 REPORTS = os.path.join("Tests", "MultiCharts", "reports")
 # file: run, stocks
@@ -34,7 +33,7 @@ LAST_DAY = {"run_01": "2026-01-14", "run_07_AAPL": None, "run_08": None}
 
 
 def settings_for(settings):
-    return mock.patch.multiple(Settings, **{**DEFAULTS, "backtest_engine": "pandas", **settings})
+    return Settings(**settings)
 
 
 def run_report(name):
@@ -42,9 +41,8 @@ def run_report(name):
     logging.disable(logging.CRITICAL)
     run, stocks = REPORT_RUNS[name]
     strategy, settings, _ = RUNS[run]
-    with settings_for(settings):
-        s = strategy(name)
-        s.run(ReaderFactory("at", {stock: load_prices(stock) for stock in stocks}))
+    s = strategy(name, settings=settings_for(settings))
+    s.run(ReaderFactory("at", {stock: load_prices(stock) for stock in stocks}))
     return s.trade_list, s.portfolio.equity_curve, s.statistics
 
 
@@ -167,10 +165,10 @@ def run_signals(data, stop=None, settings=None, **signals):
             if stop:
                 cond.apply_stop(C.BUY if "buy" in signals else C.SHORT, current_asset, stop)
 
-    with settings_for({"position_size_type": "share", "position_size_value": 10, **(settings or {})}):
-        s = Strategy("small")
-        s.run(ReaderFactory("at", {"X": data}))
-        return s
+    s = Strategy("small", settings=settings_for(
+        {"position_size_type": "share", "position_size_value": 10, **(settings or {})}))
+    s.run(ReaderFactory("at", {"X": data}))
+    return s
 
 
 class TestMfeAndMae(unittest.TestCase):
@@ -295,8 +293,8 @@ class TestSmallCases(unittest.TestCase):
         s = run_signals(self.flat([10, 12, 12]), buy=[0], sell=[1])
         self.assertIs(s.statistics, s.statistics)
         before = s.statistics
-        with settings_for({"position_size_type": "share", "position_size_value": 20}):
-            s.run(ReaderFactory("at", {"X": self.flat([10, 12, 12])}))
+        s.settings = settings_for({"position_size_type": "share", "position_size_value": 20})
+        s.run(ReaderFactory("at", {"X": self.flat([10, 12, 12])}))
         self.assertEqual(before.summary.loc["Net profit", "All"], 20)
         self.assertEqual(s.statistics.summary.loc["Net profit", "All"], 40)
         with self.assertRaises(RuntimeError):

@@ -1,20 +1,19 @@
 import pandas as pd
 import numpy as np
-from Backtest.settings import Settings
 
-def _commission(shares, price):
+def _commission(shares, price, settings):
     """Commission for one order per element of shares, long or short. No shares, no commission."""
     shares = np.abs(shares)
-    fee = shares * Settings.commission_per_share + shares * price * Settings.commission_pct
-    return np.where(shares > 0, np.maximum(fee, Settings.commission_min), 0.0)
+    fee = shares * settings.commission_per_share + shares * price * settings.commission_pct
+    return np.where(shares > 0, np.maximum(fee, settings.commission_min), 0.0)
 
-def _fill_price(price, side):
+def _fill_price(price, side, settings):
     """
     What an order fills at after slippage and half the spread. side is 1 for buys and covers,
     which pay more, and -1 for sells and shorts, which get less.
     """
-    cost = (Settings.slippage + Settings.spread / 2
-            + price * (Settings.slippage_pct + Settings.spread_pct / 2))
+    cost = (settings.slippage + settings.spread / 2
+            + price * (settings.slippage_pct + settings.spread_pct / 2))
     return price + side * cost
 
 def _roll_prev_value(df, current_bar, prev_bar):

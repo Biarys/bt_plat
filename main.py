@@ -3,8 +3,8 @@ import Backtest.platform_core as bt
 from Backtest.indicators import SMA
 
 class StrategySMALong(bt.Backtest):
-        def __init__(self, name):
-            super().__init__(name)
+        def __init__(self, name, **kwargs):
+            super().__init__(name, **kwargs)
             self.stop_length = pd.DataFrame()
 
         def logic(self, current_asset, cond):

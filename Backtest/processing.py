@@ -39,10 +39,10 @@ class BarExit:
     # closed by a stop or a target, not by a rule
     stop: bool
 
-def _exits_after_entry():
+def _exits_after_entry(settings):
     """For each side, whether a rule exit fills later in the day than an entry on the same bar."""
-    return {C.BUY: Settings.buy_on == C.OPEN and Settings.sell_on != C.OPEN,
-            C.SHORT: Settings.short_on == C.OPEN and Settings.cover_on != C.OPEN}
+    return {C.BUY: settings.buy_on == C.OPEN and settings.sell_on != C.OPEN,
+            C.SHORT: settings.short_on == C.OPEN and settings.cover_on != C.OPEN}
 
 def _walk_bars(rep, buy, sell, short, cover):
     """
@@ -70,12 +70,12 @@ def _walk_bars(rep, buy, sell, short, cover):
     open_, low, high = (rep.data[col].to_numpy() for col in (C.OPEN, C.LOW, C.HIGH))
     entries = {C.BUY: buy.to_numpy(copy=True), C.SHORT: short.to_numpy(copy=True)}
     exits = {C.BUY: sell.to_numpy(copy=True), C.SHORT: cover.to_numpy(copy=True)}
-    entry_delay = {C.BUY: Settings.buy_delay, C.SHORT: Settings.short_delay}
-    entry_on = {C.BUY: Settings.buy_on, C.SHORT: Settings.short_on}
-    exit_on = {C.BUY: Settings.sell_on, C.SHORT: Settings.cover_on}
+    entry_delay = {C.BUY: rep.settings.buy_delay, C.SHORT: rep.settings.short_delay}
+    entry_on = {C.BUY: rep.settings.buy_on, C.SHORT: rep.settings.short_on}
+    exit_on = {C.BUY: rep.settings.sell_on, C.SHORT: rep.settings.cover_on}
     opposite = {C.BUY: C.SHORT, C.SHORT: C.BUY}
     exit_price = {side: rep.data[column].to_numpy() for side, column in exit_on.items()}
-    exits_after_entry = _exits_after_entry()
+    exits_after_entry = _exits_after_entry(rep.settings)
     enters_at_open = C.OPEN in entry_on.values()
     stops = {side: [(level.to_numpy(), trail) for s, level, trail in rep.stops if s == side]
              for side in (C.BUY, C.SHORT)}
@@ -172,15 +172,15 @@ def generate_trade_signals(rep):
     cover_cond = _find_signals(rep.all_cond[C.COVER])
 
     # delay implementation
-    _buy_shift = buy_cond.shift(Settings.buy_delay)
-    _sell_shift = sell_cond.shift(Settings.sell_delay)
-    _short_shift = short_cond.shift(Settings.short_delay)
-    _cover_shift = cover_cond.shift(Settings.cover_delay)
+    _buy_shift = buy_cond.shift(rep.settings.buy_delay)
+    _sell_shift = sell_cond.shift(rep.settings.sell_delay)
+    _short_shift = short_cond.shift(rep.settings.short_delay)
+    _cover_shift = cover_cond.shift(rep.settings.cover_delay)
 
     buy, sell = _buy_shift == 1, _sell_shift == 1
     short, cover = _short_shift == 1, _cover_shift == 1
     bar_exits = []
-    exits_after_entry = _exits_after_entry()
+    exits_after_entry = _exits_after_entry(rep.settings)
     same_bar_trades = ((exits_after_entry[C.BUY] and (buy & sell).any())
                        or (exits_after_entry[C.SHORT] and (short & cover).any()))
     if rep.stops or rep.targets or same_bar_trades:
@@ -214,10 +214,10 @@ def match_trans_prices(rep, all_merged, bar_exits):
     short_index = all_merged[all_merged[C.SHORT]==C.SHORT].index
     cover_index = all_merged[all_merged[C.SHORT]==C.COVER].index
 
-    buy_price = rep.data[Settings.buy_on][buy_index]
-    sell_price = rep.data[Settings.sell_on][sell_index]
-    short_price = rep.data[Settings.short_on][short_index]
-    cover_price = rep.data[Settings.cover_on][cover_index]
+    buy_price = rep.data[rep.settings.buy_on][buy_index]
+    sell_price = rep.data[rep.settings.sell_on][sell_index]
+    short_price = rep.data[rep.settings.short_on][short_index]
+    cover_price = rep.data[rep.settings.cover_on][cover_index]
 
     if bar_exits:
         dates = rep.data.index
@@ -237,17 +237,17 @@ def match_trans_prices(rep, all_merged, bar_exits):
 
         sell_price = add(sell_price, fills(C.BUY))
         cover_price = add(cover_price, fills(C.SHORT))
-        buy_price = add(buy_price, same_bar_entries(C.BUY, Settings.buy_on))
-        short_price = add(short_price, same_bar_entries(C.SHORT, Settings.short_on))
+        buy_price = add(buy_price, same_bar_entries(C.BUY, rep.settings.buy_on))
+        short_price = add(short_price, same_bar_entries(C.SHORT, rep.settings.short_on))
 
     late_exit = {rep.data.index[s.bar]: C.LONG if s.side == C.BUY else C.SHORT
                  for s in bar_exits if s.late}
     # rule exits after the open can't pay for entries at the open either. In a reversal the old
     # position still has to close first, because an asset holds one position at a time
-    if C.OPEN in (Settings.buy_on, Settings.short_on):
+    if C.OPEN in (rep.settings.buy_on, rep.settings.short_on):
         for side, direction, exit_on, exits, reversals in (
-            (C.BUY, C.LONG, Settings.sell_on, sell_price, short_price),
-            (C.SHORT, C.SHORT, Settings.cover_on, cover_price, buy_price),
+            (C.BUY, C.LONG, rep.settings.sell_on, sell_price, short_price),
+            (C.SHORT, C.SHORT, rep.settings.cover_on, cover_price, buy_price),
         ):
             if exit_on != C.OPEN:
                 # exits found by walking the bars already know whether they are late
@@ -256,8 +256,8 @@ def match_trans_prices(rep, all_merged, bar_exits):
                 late_exit.update(dict.fromkeys(dates, direction))
     late_exit = pd.Series(late_exit, dtype=object, name=rep.name)
 
-    buy_price, cover_price = _fill_price(buy_price, 1), _fill_price(cover_price, 1)
-    sell_price, short_price = _fill_price(sell_price, -1), _fill_price(short_price, -1)
+    buy_price, cover_price = _fill_price(buy_price, 1, rep.settings), _fill_price(cover_price, 1, rep.settings)
+    sell_price, short_price = _fill_price(sell_price, -1, rep.settings), _fill_price(short_price, -1, rep.settings)
 
     buy_price.name = rep.name
     sell_price.name = rep.name
@@ -297,8 +297,8 @@ def match_entry_ranks(rep, rank, trans_prices_dict):
     # the fill bar can be later than the signal, and its rank isn't known yet at the fill
     rank = rank.reindex(rep.data.index).astype(float)
     ranks = pd.concat([
-        rank.shift(Settings.buy_delay)[trans_prices_dict["buy_price"].index],
-        rank.shift(Settings.short_delay)[trans_prices_dict["short_price"].index],
+        rank.shift(rep.settings.buy_delay)[trans_prices_dict["buy_price"].index],
+        rank.shift(rep.settings.short_delay)[trans_prices_dict["short_price"].index],
     ])
     return ranks.sort_index().rename(rep.name)
 
@@ -321,8 +321,8 @@ def _find_excursions(rep, trades, bar_exits):
     first = dates.searchsorted(trades[C.DATE_ENTRY])
     still_open = trades[C.DATE_EXIT].isna().to_numpy()
     last = np.where(still_open, len(dates) - 1, dates.searchsorted(trades[C.DATE_EXIT]))
-    entry_on = {C.LONG: Settings.buy_on, C.SHORT: Settings.short_on}
-    exit_on = {C.LONG: Settings.sell_on, C.SHORT: Settings.cover_on}
+    entry_on = {C.LONG: rep.settings.buy_on, C.SHORT: rep.settings.short_on}
+    exit_on = {C.LONG: rep.settings.sell_on, C.SHORT: rep.settings.cover_on}
     stopped = {(C.LONG if s.side == C.BUY else C.SHORT, s.bar) for s in bar_exits if s.stop}
 
     best, worst = np.zeros(len(trades)), np.zeros(len(trades))
@@ -437,6 +437,7 @@ class Repeater:
     all_cond: pd.DataFrame = field(default_factory=pd.DataFrame)
     stops: list = field(default_factory=list)
     targets: list = field(default_factory=list)
+    settings: Settings = field(default_factory=Settings)
 
 @dataclass
 class Cond:

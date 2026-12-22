@@ -1,54 +1,74 @@
-class Settings:
-    # run options
-    read_from = "csvFiles"
-    read_from_csv_path = ""
-    log_folder = "LOGS"
-    log_name = "test.log"
-    save_temp_parquet = "parq/temp"
+from dataclasses import dataclass
 
-    # simulation options
-    start_amount = 10000
+from Backtest import constants as C
+
+PRICE_COLUMNS = (C.OPEN, C.HIGH, C.LOW, C.CLOSE)
+POSITION_SIZE_TYPES = ("pct", "share", "amount", "custom")
+ENGINES = ("pandas", "spark")
+
+
+@dataclass(frozen=True)
+class Settings:
+    """
+    Options for one run. Pass them to the strategy: Strategy("name", settings=Settings(...)).
+    They can't be changed afterwards. For a variant use dataclasses.replace(settings, field=value).
+    """
+    start_amount: float = 10000
 
     # which col to use for calc buy/sell price
-    buy_on = "Close"
-    sell_on = "Close"
-    short_on = "Close"
-    cover_on = "Close"
+    buy_on: str = C.CLOSE
+    sell_on: str = C.CLOSE
+    short_on: str = C.CLOSE
+    cover_on: str = C.CLOSE
 
     # number of bars to delay entry/exit
-    buy_delay = 0
-    sell_delay = 0
-    short_delay = 0
-    cover_delay = 0
+    buy_delay: int = 0
+    sell_delay: int = 0
+    short_delay: int = 0
+    cover_delay: int = 0
 
-    pct_invest = 0.1
-    round_to_decimals = 0
+    pct_invest: float = 0.1
+    round_to_decimals: int = 0
 
-    position_size_type = "pct"
-    position_size_value = 0.1 # placeholder, will be used for "share" or "amount"
+    position_size_type: str = "pct"
+    position_size_value: float = 0.1 # used for "share" or "amount"
 
     # commission per order, charged on every entry and every exit:
     # max(commission_min, shares * commission_per_share + order value * commission_pct)
     # for a fixed amount per order, set only commission_min
-    commission_per_share = 0
-    commission_pct = 0 # 0.001 is 0.1%
-    commission_min = 0
+    commission_per_share: float = 0
+    commission_pct: float = 0 # 0.001 is 0.1%
+    commission_min: float = 0
 
     # slippage and spread make every fill worse, stops included: buys and covers pay more,
     # sells and shorts get less. Slippage is paid in full on each fill, spread is the whole
     # bid-ask width, so each fill pays half of it. Both can be in price units (0.01 is a cent,
     # 0.0001 a pip) and as a share of the price (0.001 is 0.1%), and are added together.
     # Positions are still valued at the close
-    slippage = 0
-    slippage_pct = 0
-    spread = 0
-    spread_pct = 0
+    slippage: float = 0
+    slippage_pct: float = 0
+    spread: float = 0
+    spread_pct: float = 0
 
-    generate_ranks = False
-    rank_file_name = "rank.csv"
-    order_ranks_desc = False
+    backtest_engine: str = "pandas"
+    # live trading: drop the last bar if it isn't finished yet
+    use_complete_candles_only: bool = True
 
-    path_to_mapping = r"auto_trading/mapping.json"
-
-    backtest_engine = "pandas"
-    use_complete_candles_only = True
+    def __post_init__(self):
+        for side in ("buy", "sell", "short", "cover"):
+            column, delay = getattr(self, f"{side}_on"), getattr(self, f"{side}_delay")
+            if column not in PRICE_COLUMNS:
+                raise ValueError(f"{side}_on must be one of {PRICE_COLUMNS}, got {column!r}")
+            if not isinstance(delay, int) or delay < 0:
+                raise ValueError(f"{side}_delay must be a whole number of bars, 0 or more, got {delay!r}")
+        if self.position_size_type not in POSITION_SIZE_TYPES:
+            raise ValueError(
+                f"position_size_type must be one of {POSITION_SIZE_TYPES}, got {self.position_size_type!r}")
+        if self.backtest_engine.lower() not in ENGINES:
+            raise ValueError(f"backtest_engine must be one of {ENGINES}, got {self.backtest_engine!r}")
+        if self.start_amount <= 0:
+            raise ValueError(f"start_amount must be above 0, got {self.start_amount!r}")
+        for name in ("commission_per_share", "commission_pct", "commission_min",
+                     "slippage", "slippage_pct", "spread", "spread_pct"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} can't be negative, got {getattr(self, name)!r}")

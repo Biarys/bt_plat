@@ -2,7 +2,6 @@ import numpy as np
 import pandas as pd
 import logging
 from Backtest import constants as C
-from Backtest.settings import Settings
 from Backtest.utils import _commission, _roll_prev_value_np
 
 logger = logging.getLogger(__name__)
@@ -20,19 +19,20 @@ class Portfolio:
     - entry_shares:  shares opened on each bar, negative for shorts. A position can be stopped
                      out on the bar it was opened on, and then never shows up in weights
     """
-    def __init__(self, close, idx, keys):
+    def __init__(self, close, idx, keys, settings):
+        self.settings = settings
         self.weights = np.zeros((len(idx), len(keys)))
         self.entry_shares = np.zeros_like(self.weights)
         self.value = np.array([0]*len(idx), dtype=float)
-        self.value[0] = Settings.start_amount
+        self.value[0] = self.settings.start_amount
         self.avail_amount = np.array([0]*len(idx), dtype=float)
-        self.avail_amount[0] = Settings.start_amount
+        self.avail_amount[0] = self.settings.start_amount
         self.profit = pd.DataFrame()
         self.invested = pd.DataFrame()
         self.fees = np.zeros(len(idx))
         self.cap_used = pd.DataFrame()
         self.equity_curve = pd.DataFrame()
-        self.start_amount = Settings.start_amount
+        self.start_amount = self.settings.start_amount
         # bars an asset has no data for are valued at its last known close
         self.close = close.ffill().fillna(0)
         self.entry_price = np.zeros(len(keys))
@@ -78,7 +78,7 @@ class Portfolio:
         late = dense(agg_trans_prices.late_exit, dtype=object)
         self._late = {C.LONG: late == C.LONG, C.SHORT: late == C.SHORT}
         self._rank = dense(entry_rank)
-        self._custom = dense(agg_custom_stop) if Settings.position_size_type == "custom" else None
+        self._custom = dense(agg_custom_stop) if self.settings.position_size_type == "custom" else None
         self._has_entry = ~(np.isnan(self._buy) & np.isnan(self._short)).all(axis=1)
 
     def _execute_trades(self, current_bar_int):
@@ -140,9 +140,9 @@ class Portfolio:
         avail_amount = self.avail_amount[current_bar_int] - self._open_short_losses(current_bar_int)
         for asset, side, shares, fallback, price in entries:
             # a 100% entry has no room for commission, or for what its own reversal lost today
-            if shares * price + _commission(shares, price) > avail_amount:
+            if shares * price + _commission(shares, price, self.settings) > avail_amount:
                 shares = fallback
-            fee = _commission(shares, price)
+            fee = _commission(shares, price, self.settings)
             cost = shares * price + fee
             if cost > avail_amount:
                 continue
@@ -175,7 +175,7 @@ class Portfolio:
             price = price_row[affected_assets]
 
             shares = self.weights[current_bar_int][affected_assets]
-            fee = _commission(shares, price).sum()
+            fee = _commission(shares, price, self.settings).sum()
             self.avail_amount[current_bar_int] += self._position_value(
                 shares, price, self.entry_price[affected_assets]) - fee
             self.fees[current_bar_int] += fee
@@ -186,25 +186,25 @@ class Portfolio:
         Returns shares for each entry price. With include_fees the amount to invest has to cover
         the entry commission too. A fixed share size never changes.
         """
-        if Settings.position_size_type == "share":
-            return Settings.position_size_value
+        if self.settings.position_size_type == "share":
+            return self.settings.position_size_value
 
         # $ amount
-        if Settings.position_size_type == "pct":
-            to_invest = port_value * Settings.pct_invest
-        elif Settings.position_size_type == "amount":
-            to_invest = Settings.position_size_value
-        elif Settings.position_size_type == "custom":
+        if self.settings.position_size_type == "pct":
+            to_invest = port_value * self.settings.pct_invest
+        elif self.settings.position_size_type == "amount":
+            to_invest = self.settings.position_size_value
+        elif self.settings.position_size_type == "custom":
             to_invest = self._custom[current_bar_int][affected_assets] * port_value
 
         shares = to_invest / price
         if include_fees:
             # the commission is the larger of two amounts, so there has to be room for both
-            with_minimum = (to_invest - Settings.commission_min) / price
-            with_rate = to_invest / (price * (1 + Settings.commission_pct) + Settings.commission_per_share)
+            with_minimum = (to_invest - self.settings.commission_min) / price
+            with_rate = to_invest / (price * (1 + self.settings.commission_pct) + self.settings.commission_per_share)
             shares = np.maximum(np.minimum(with_minimum, with_rate), 0)
 
-        scale = 10**Settings.round_to_decimals
+        scale = 10**self.settings.round_to_decimals
         return np.floor(shares * scale) / scale
 
     def _generate_equity_curve(self):

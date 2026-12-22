@@ -36,15 +36,9 @@ class TestFees(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
-        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
-        self.saved = saved
-        Settings.backtest_engine = "pandas"
 
     def run_backtest(self, strategy, stock=None, **settings):
-        for key, value in {**self.saved, "backtest_engine": "pandas", **settings}.items():
-            setattr(Settings, key, value)
-        result = strategy("fees")
+        result = strategy("fees", settings=Settings(**settings))
         result.run(ReaderFactory("csv_file" if stock else "csv_files", accounting.data_path(stock)))
         return result
 

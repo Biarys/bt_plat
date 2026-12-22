@@ -1,46 +1,38 @@
 import logging
 import logging.config
 import os
-from datetime import datetime as dt
-from Backtest.settings import Settings as settings
-
-LOGGING_CONFIG = {
-    "version": 1,
-    "disable_existing_loggers": False,
-    "formatters": {
-        "default": {"format": "%(levelname)s - %(asctime)s - %(name)s - %(message)s"},
-    },
-    "handlers": {
-        "console": {
-            "class": "logging.StreamHandler",
-            "formatter": "default",
-            "level": "INFO",
-            "stream": "ext://sys.stdout",
-        },
-        "file": {
-            "class": "logging.FileHandler",
-            "formatter": "default",
-            "level": "DEBUG",
-            # TODO: will need to change this later on, so its not just one file probablt?
-            "filename": settings.log_folder + "/file.log", # + dt.now().strftime("%d_%b_%Y_asof_%H_%M_%S.log"),
-            "mode": "w"
-        }
-    },
-    "root": {"level": "INFO", "handlers": ["console", "file"]},
-}
-
 
 logger = logging.getLogger(__name__)
 
-def setup_log():
-    _create_log_folders()
 
-    logging.config.dictConfig(LOGGING_CONFIG)
+def setup_log(folder="LOGS", level="INFO"):
+    """
+    Logs to the console and to folder/file.log, which is written again on every call. Call it
+    once at the start of a script. Without it Python's default applies: warnings and errors go
+    to stderr and nothing is written to a file.
+    """
+    os.makedirs(folder, exist_ok=True)
+    logging.config.dictConfig({
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "default": {"format": "%(levelname)s - %(asctime)s - %(name)s - %(message)s"},
+        },
+        "handlers": {
+            "console": {
+                "class": "logging.StreamHandler",
+                "formatter": "default",
+                "level": level,
+                "stream": "ext://sys.stdout",
+            },
+            "file": {
+                "class": "logging.FileHandler",
+                "formatter": "default",
+                "level": "DEBUG",
+                "filename": os.path.join(folder, "file.log"),
+                "mode": "w",
+            },
+        },
+        "root": {"level": level, "handlers": ["console", "file"]},
+    })
     logger.info("Logging is set up.")
-
-def _create_log_folders():
-    if not os.path.exists(settings.log_folder):
-        try:
-            os.mkdir(settings.log_folder)
-        except Exception as e:
-            logger.exception(f"Failed to create log folder in {settings.log_folder}: {e}")

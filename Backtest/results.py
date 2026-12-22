@@ -8,7 +8,7 @@ from Backtest.utils import _commission
 logger = logging.getLogger(__name__)
 
 
-def build_trade_list(trades, idx, keys, entry_shares, start_amount, last_dates) -> pd.DataFrame:
+def build_trade_list(trades, idx, keys, entry_shares, settings, last_dates) -> pd.DataFrame:
     """
     Builds the final trade list DataFrame from raw trade data and position sizes.
 
@@ -17,7 +17,7 @@ def build_trade_list(trades, idx, keys, entry_shares, start_amount, last_dates) 
         idx:          time index of the portfolio
         keys:         list of asset names (must match entry_shares column order)
         entry_shares: 2D numpy array of shares opened on each bar (time x assets)
-        start_amount: initial portfolio value
+        settings:     Settings of the run, for the start amount and commission
         last_dates:   Series with the last date each asset has data for
 
     Returns:
@@ -73,10 +73,10 @@ def build_trade_list(trades, idx, keys, entry_shares, start_amount, last_dates) 
     )
 
     # commission for the entry, and for the exit if there was one. Profit is after commission
-    fees = _commission(trade_list[C.WEIGHT], trade_list[C.ENTRY_PRICE]) + np.where(
+    fees = _commission(trade_list[C.WEIGHT], trade_list[C.ENTRY_PRICE], settings) + np.where(
         trade_list[C.DATE_EXIT] == "Open",
         0,
-        _commission(trade_list[C.WEIGHT], trade_list[C.EXIT_PRICE]),
+        _commission(trade_list[C.WEIGHT], trade_list[C.EXIT_PRICE], settings),
     )
     trade_list[C.DOLLAR_PROFIT] -= fees
 
@@ -92,7 +92,7 @@ def build_trade_list(trades, idx, keys, entry_shares, start_amount, last_dates) 
 
     cum_profit = trade_list[C.DOLLAR_PROFIT].cumsum()
     trade_list[C.CUM_PROFIT] = cum_profit
-    trade_list[C.PORTFOLIO_VALUE] = cum_profit + start_amount
+    trade_list[C.PORTFOLIO_VALUE] = cum_profit + settings.start_amount
 
     # position value at entry
     trade_list[C.POSITION_VALUE] = trade_list[C.WEIGHT] * trade_list[C.ENTRY_PRICE]

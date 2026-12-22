@@ -13,8 +13,7 @@ earlier items unblock or de-risk later ones.
       ([Backtest/processing.py](Backtest/processing.py#L5)), which run on Spark workers.
       Workers re-import fresh and get class defaults, not the driver's mutated values (e.g.
       `buy_delay`, `buy_on`). Pandas and Spark engines can produce different results with no
-      warning. Fixed by sending the current values to the workers in `SparkEngine.run`; the
-      `Settings` refactor below is still open.
+      warning. Fixed: the run's `Settings` instance is pickled with the map function.
 - [x] **`buy_on`/`sell_on`/etc. + `*_delay` can express look-ahead.** E.g. `buy_on="Open"`
       with `buy_delay=0` fills at the open of the same bar whose close generated the signal.
       Kept as a valid setting (rules that only use that bar's open), but `Backtest.run` now
@@ -34,13 +33,12 @@ earlier items unblock or de-risk later ones.
 
 ## Tier 1 - structural refactors
 
-- [ ] **Replace global `Settings` with a per-run config object** (frozen dataclass, or at
-      least an instance passed explicitly through the pipeline instead of a class with mutable
-      class attributes). Prerequisite for: correct Spark behavior, running multiple
-      configs/backtests concurrently, and the optimization module.
-  - [ ] Drop dead `Settings` keys while touching this: `generate_ranks`, `rank_file_name`,
-        `order_ranks_desc`, `save_temp_parquet`, `log_name` (verified zero uses outside
-        `settings.py`).
+- [x] **Replace global `Settings` with a per-run config object.** Done: `Settings` is a frozen
+      dataclass, checked when made and passed to the strategy, and from there through every
+      step. Prerequisite for running several configs at once and for the optimizer.
+  - [x] Dropped the dead keys `generate_ranks`, `rank_file_name`, `order_ranks_desc`,
+        `save_temp_parquet`, `log_name`, and `read_from`, `read_from_csv_path`, `log_folder`,
+        `path_to_mapping`, which aren't run options. `setup_log(folder)` takes the log folder.
 - [ ] **Introduce a `BacktestResult` object** separating strategy / runner / result. Currently
       `Backtest` re-assigns onto `self.agg_*` "to maintain compatibility"
       ([Backtest/platform_core.py:98](Backtest/platform_core.py#L98)), and `auto_trading` has
@@ -162,12 +160,10 @@ earlier items unblock or de-risk later ones.
 
 - [ ] Remove the database password from the comment in `Backtest/database_stuff.py`. It is also in
       the git history, so change it wherever it is used.
-- [ ] Fix `Settings.read_from` default of `"csvFiles"`, which `ReaderFactory` rejects (valid
-      keys: `hdf`, `csv_file`, `csv_files`, `at`).
-- [ ] Fix the stale `__main__` block in
-      [Backtest/platform_core.py](Backtest/platform_core.py#L136) (`read_from = "csvFile"`,
-      passes `data.data` instead of the reader object).
+- [x] Fix `Settings.read_from` default of `"csvFiles"`. Gone with the field.
+- [x] Fix the stale `__main__` block in [Backtest/platform_core.py](Backtest/platform_core.py).
 - [ ] `auto_trading/automated_trading.py` imports `DataReader` (renamed to `ReaderFactory`) and
       reads `settings.account_number`, `settings.account_stop_use`, `settings.send_email` -
-      none of which exist on the current `Settings` class. Needs a pass to resync with the
+      none of which exist on `Settings`. It also has to pass a `Settings` to the strategy, and
+      `path_to_mapping` now belongs to it. Needs a pass to resync with the
       recent `Backtest` refactor regardless of the broker-adapter split above.

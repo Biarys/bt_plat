@@ -96,8 +96,8 @@ class UpOrDownBar(bt.Backtest):
 
 class CustomSize(Reversal):
     """Puts 5% of equity into each trade."""
-    def __init__(self, name):
-        super().__init__(name)
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
         self.custom_stop_size = pd.Series(0.05, index=load_closes(["AAPL"]).index)
 
 
@@ -243,15 +243,8 @@ class AccountingTestCase(unittest.TestCase):
     def tearDownClass(cls):
         logging.disable(logging.NOTSET)
 
-    def setUp(self):
-        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
-        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
-        Settings.backtest_engine = "pandas"
-
     def run_backtest(self, strategy, stock=None, settings=CLOSE_FILLS):
-        for key, value in settings.items():
-            setattr(Settings, key, value)
-        result = strategy("accounting")
+        result = strategy("accounting", settings=Settings(**settings))
         result.run(ReaderFactory("csv_file" if stock else "csv_files", data_path(stock)))
         return result
 

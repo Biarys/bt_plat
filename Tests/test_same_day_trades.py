@@ -70,14 +70,9 @@ class TestSameDayTrades(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
-        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
-        Settings.backtest_engine = "pandas"
 
     def run_backtest(self, strategy, stock=None, **settings):
-        for key, value in {**OPEN_TO_CLOSE, **settings}.items():
-            setattr(Settings, key, value)
-        result = strategy("same day")
+        result = strategy("same day", settings=Settings(**{**OPEN_TO_CLOSE, **settings}))
         result.run(ReaderFactory("csv_file" if stock else "csv_files", accounting.data_path(stock)))
         return result
 
@@ -142,8 +137,6 @@ class TestSameDayTrades(unittest.TestCase):
         """Signals placed by hand on AAPL bars. Entries fill on the bar after the one listed."""
         data = pd.read_csv(accounting.data_path("AAPL"), index_col="Date", parse_dates=True)
         opens, closes = data["Open"], data["Close"]
-        for key, value in OPEN_TO_CLOSE.items():
-            setattr(Settings, key, value)
 
         def day_trade(direction, bar):
             return direction, bar, opens.iloc[bar], bar, closes.iloc[bar]
@@ -170,7 +163,7 @@ class TestSameDayTrades(unittest.TestCase):
                         rule[signals.get(side, [])] = True
                         setattr(cond, side, pd.Series(rule, index=data.index))
 
-                trades = PandasEngine._processing(("AAPL", data), logic, lambda *_: None).trades
+                trades = PandasEngine._processing(("AAPL", data), Settings(**OPEN_TO_CLOSE), logic, lambda *_: None).trades
                 actual = [(t["Direction"], data.index.get_loc(t["Date_entry"]), t["Entry_price"],
                            None if t["Date_exit"] == "Open" else data.index.get_loc(pd.Timestamp(t["Date_exit"])),
                            t["Exit_price"]) for _, t in trades.iterrows()]

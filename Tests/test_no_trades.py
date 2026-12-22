@@ -7,7 +7,6 @@ Run from the repo root:
 import os
 import sys
 import unittest
-from unittest import mock
 
 import pandas as pd
 
@@ -19,13 +18,7 @@ from Backtest.settings import Settings
 
 DATA = os.path.join("Tests", "AmiBroker", "data")
 STOCKS = ["AA", "AAPL", "DDD", "DY", "JPM", "T"]
-DEFAULTS = {
-    "backtest_engine": "pandas", "start_amount": 10000,
-    "buy_on": "Close", "sell_on": "Close", "short_on": "Close", "cover_on": "Close",
-    "buy_delay": 0, "sell_delay": 0, "short_delay": 0, "cover_delay": 0,
-    "position_size_type": "share", "position_size_value": 10, "pct_invest": 0.1,
-    "commission_min": 0, "commission_pct": 0, "commission_per_share": 0,
-}
+DEFAULTS = {"position_size_type": "share", "position_size_value": 10}
 NEXT_OPEN = {
     "buy_on": "Open", "sell_on": "Open", "short_on": "Open", "cover_on": "Open",
     "buy_delay": 1, "sell_delay": 1, "short_delay": 1, "cover_delay": 1,
@@ -92,8 +85,8 @@ class OneStockTrades(bt.Backtest):
 
 
 class CustomSize(AllFalse):
-    def __init__(self, name):
-        super().__init__(name)
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
         dates = pd.read_csv(os.path.join(DATA, "DDD.csv"), index_col="Date", parse_dates=True).index
         self.custom_stop_size = pd.Series(0.05, index=dates)
 
@@ -102,13 +95,12 @@ NO_TRADES = [NothingSet, AllFalse, LongNeverBuys, ShortNeverShorts, ExitsOnly, S
 
 
 def run(strategy, stock=None, **settings):
-    with mock.patch.multiple(Settings, **{**DEFAULTS, **settings}):
-        s = strategy(strategy.__name__)
-        if stock:
-            s.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
-        else:
-            s.run(ReaderFactory("csv_files", DATA))
-        return s
+    s = strategy(strategy.__name__, settings=Settings(**{**DEFAULTS, **settings}))
+    if stock:
+        s.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
+    else:
+        s.run(ReaderFactory("csv_files", DATA))
+    return s
 
 
 class TestNoTrades(unittest.TestCase):

@@ -23,7 +23,6 @@ from Tests.test_look_ahead import ReversalWithStops
 FIXED = {"slippage": 0.02, "spread": 0.04}
 PERCENT = {"slippage_pct": 0.0005, "spread_pct": 0.001}
 ALL = {**FIXED, **PERCENT}
-NO_COSTS = {"slippage": 0, "slippage_pct": 0, "spread": 0, "spread_pct": 0}
 # two of the short files, so the test stays quick. MultiCharts runs 13a and 13b check all six
 STOCKS = ["AAPL", "DY"]
 STRATEGIES = (accounting.LongOnly, accounting.ShortOnly, accounting.Reversal, ReversalWithStops)
@@ -37,11 +36,9 @@ def cost(price, rates):
 
 class TestSlippage(accounting.AccountingTestCase):
     def run_with(self, strategy, stocks, settings, rates):
-        for key, value in {**settings, **NO_COSTS, **rates}.items():
-            setattr(Settings, key, value)
         frames = {stock: pd.read_csv(accounting.data_path(stock), index_col="Date", parse_dates=True)
                   for stock in stocks}
-        result = strategy("slippage")
+        result = strategy("slippage", settings=Settings(**{**settings, **rates}))
         result.run(ReaderFactory("at", frames))
         return result
 

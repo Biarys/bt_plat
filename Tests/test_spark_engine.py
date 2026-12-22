@@ -29,8 +29,8 @@ class ReversalWithStops(accounting.Reversal):
 
 class CustomSize(accounting.Reversal):
     """Puts 5% of equity into each trade."""
-    def __init__(self, name):
-        super().__init__(name)
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
         self.custom_stop_size = pd.Series(0.05, index=accounting.load_closes(accounting.STOCKS).index)
 
 
@@ -48,14 +48,8 @@ class TestSparkMatchesPandas(unittest.TestCase):
         if session:
             session.stop()
 
-    def setUp(self):
-        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
-        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
-
     def run_backtest(self, engine, strategy, settings):
-        for key, value in {**settings, "backtest_engine": engine}.items():
-            setattr(Settings, key, value)
-        result = strategy("spark")
+        result = strategy("spark", settings=Settings(**{**settings, "backtest_engine": engine}))
         result.run(ReaderFactory("csv_files", accounting.data_path()))
         return result
 

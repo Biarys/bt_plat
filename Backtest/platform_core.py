@@ -7,7 +7,6 @@ from datetime import datetime as dt
 # own files
 from Backtest.indicators import SMA
 from Backtest.data_reader import ReaderFactory, prepare_data
-from Backtest.log import setup_log
 from Backtest.settings import Settings
 from Backtest.portfolio import Portfolio
 from Backtest.engines import PandasEngine, SparkEngine
@@ -22,8 +21,9 @@ logger = logging.getLogger(__name__)
 # Core starts
 #############################################
 class Backtest():
-    def __init__(self, name="Test", real_time=False):
+    def __init__(self, name="Test", real_time=False, settings=None):
         self.name = name
+        self.settings = Settings() if settings is None else settings
         self.data = {}
         self.runs_at = dt.now() # for logging and data prep purposes. Gets updated when self.run() is called
         self.agg_trans_prices = AggTransPrice()
@@ -37,11 +37,10 @@ class Backtest():
         self.universe_ranking = pd.DataFrame()
         self.real_time = real_time
         self.keys = None
-        if Settings.backtest_engine.lower() == "pandas":
+        if self.settings.backtest_engine.lower() == "pandas":
             self.engine = PandasEngine(self)
-        elif Settings.backtest_engine.lower() == "spark":
+        else:
             self.engine = SparkEngine(self)
-        setup_log()
         
     def preprocessing(self, data):
         """
@@ -75,7 +74,7 @@ class Backtest():
             self.runs_at = dt.now()
             if self.real_time:
                 for name in data.data:
-                    data.data[name] = prepare_data(data.data, name, self.runs_at)
+                    data.data[name] = prepare_data(data.data, name, self.runs_at, self.settings.use_complete_candles_only)
 
             self._run_portfolio(data)
             logger.info(f"Backtest '{self.name}' finished.")
@@ -83,11 +82,10 @@ class Backtest():
             logger.exception(e)
             raise
 
-    @staticmethod
-    def _warn_same_bar_open():
+    def _warn_same_bar_open(self):
         """Warns about fills at the open of the signal bar, which can introduce look-ahead bias."""
         for side in ("buy", "sell", "short", "cover"):
-            if getattr(Settings, f"{side}_on") == C.OPEN and getattr(Settings, f"{side}_delay") == 0:
+            if getattr(self.settings, f"{side}_on") == C.OPEN and getattr(self.settings, f"{side}_delay") == 0:
                 logger.warning(
                     f"{side}_on='{C.OPEN}' with {side}_delay=0 might introduce look-ahead bias: "
                     f"the order fills at the open of the bar that generated the signal, so the "
@@ -147,7 +145,7 @@ class Backtest():
             # to avoid nan in the beg
             self.agg_trades.price_fluctuation_dollar.iloc[0] = 0
 
-            self.portfolio = Portfolio(results["close"], self.idx, self.keys)
+            self.portfolio = Portfolio(results["close"], self.idx, self.keys, self.settings)
             self.portfolio.run_portfolio(self.agg_trans_prices, self.agg_custom_stop, results["entry_rank"])
 
             self.trade_list = build_trade_list(
@@ -155,7 +153,7 @@ class Backtest():
                 self.idx,
                 self.keys,
                 self.portfolio.entry_shares,
-                Settings.start_amount,
+                self.settings,
                 results["close"].apply(pd.Series.last_valid_index),
             )
         except Exception as e:
@@ -163,34 +161,18 @@ class Backtest():
             raise
 
 if __name__ == "__main__":
-    print("=======================")
-    print("Run from main.py file!")
-    print("=======================")
-    Settings.read_from_csv_path = r"E:\Windows\Documents\bt_plat\stock_data\AA.csv"
-    Settings.read_from = "csvFile"
-    Settings.buy_delay = 0
-    Settings.sell_delay = 0
+    from Backtest.log import setup_log
 
     class Strategy(Backtest):
         def logic(self, data, cond):
-            
-            sma5 = SMA(data, [C.CLOSE], 5)
-            sma25 = SMA(data, [C.CLOSE], 25)
+            sma5 = SMA(data, C.CLOSE, 5)()
+            sma25 = SMA(data, C.CLOSE, 25)()
+            cond.buy = sma5 > sma25
+            cond.sell = sma5 < sma25
+            cond.short = sma5 < sma25
+            cond.cover = sma5 > sma25
 
-            cond.buy = sma5() > sma25()
-            cond.sell = sma5() < sma25()
-            
-            cond.short = sma5() < sma25()
-            cond.cover = sma5() > sma25()
-    
-    s = Strategy("name")
-    data = ReaderFactory(Settings.read_from, Settings.read_from_csv_path)
-    s.run(data.data)
-    # s.trade_list.to_csv("test.csv")
-    # print(s.trade_list)
-    # b = Backtest("Strategy 1")
-    # # b.read_from_db
-    # # strategy logic
-    # b.run()
-    # print(b.trade_list)
-    # # b.show_results
+    setup_log()
+    s = Strategy("name", settings=Settings(buy_on=C.OPEN, buy_delay=1))
+    s.run(ReaderFactory("csv_file", "Tests/AmiBroker/data/AAPL.csv"))
+    print(s.trade_list)

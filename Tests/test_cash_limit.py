@@ -64,16 +64,11 @@ class TestCashLimit(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
-        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
-        Settings.backtest_engine = "pandas"
 
     def check(self, strategy, settings=accounting.CLOSE_FILLS, delay=0, wanted=None):
         """wanted(equity, price) is the size before the cash limit. Default is 40% of equity."""
-        for key, value in {"pct_invest": 0.4, **settings}.items():
-            setattr(Settings, key, value)
         wanted = wanted or (lambda equity, price: math.floor(equity * 0.4 / price))
-        result = strategy("cash")
+        result = strategy("cash", settings=Settings(**{"pct_invest": 0.4, **settings}))
         result.run(ReaderFactory("csv_files", accounting.data_path()))
 
         trades, closes = result.trade_list, accounting.load_closes(accounting.STOCKS)
@@ -103,7 +98,7 @@ class TestCashLimit(unittest.TestCase):
             skipped_first += any(b and not a for a, b in zip(opened, opened[1:]))
             not_alphabetical += opened[0] and not opened[-1] and symbols[0] > symbols[-1]
         self.assertGreater((trades["Weight"] == 0).sum(), 0)
-        if Settings.position_size_type == "share":
+        if result.settings.position_size_type == "share":
             # percent sizes all cost about the same, so only fixed sizes leave room for this
             self.assertGreater(skipped_first, 0)
         if strategy.ranking:

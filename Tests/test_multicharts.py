@@ -33,7 +33,6 @@ AT_CLOSE = {"buy_on": "Close", "short_on": "Close", "buy_delay": 0, "short_delay
 AT_NEXT_OPEN = {"buy_on": "Open", "short_on": "Open", "buy_delay": 1, "short_delay": 1,
                 "sell_on": "Open", "cover_on": "Open", "sell_delay": 1, "cover_delay": 1}
 OPEN_TO_CLOSE = {**AT_NEXT_OPEN, "sell_on": "Close", "sell_delay": 0}
-DEFAULTS = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
 TEN_SHARES = {"position_size_type": "share", "position_size_value": 10}
 
 
@@ -131,12 +130,10 @@ def load_prices(stock, skip_first_bar=False):
 
 
 def run_backtest(run, stocks):
-    """Runs in a worker process. Workers are reused, so every setting is set again each time."""
+    """Runs in a worker process."""
     logging.disable(logging.CRITICAL)
     strategy, settings, _ = RUNS[run]
-    for key, value in {**DEFAULTS, "backtest_engine": "pandas", **settings}.items():
-        setattr(Settings, key, value)
-    result = strategy("multicharts")
+    result = strategy("multicharts", settings=Settings(**settings))
     result.run(ReaderFactory("at", {stock: load_prices(stock, run in SKIP_FIRST_BAR) for stock in stocks}))
     trades = result.trade_list
     trades = trades[trades["Weight"] > 0]

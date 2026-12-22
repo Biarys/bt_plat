@@ -68,9 +68,6 @@ class TestLookAhead(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
-        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
-        Settings.backtest_engine = "pandas"
 
     def run_until(self, strategy, end=None, only_open=False):
         """With only_open, the last bar has just opened, so its open is the only price known."""
@@ -79,7 +76,7 @@ class TestLookAhead(unittest.TestCase):
             for data in frames.values():
                 if data.index[-1] == end:
                     data.loc[end, ["High", "Low", "Close"]] = data.loc[end, "Open"]
-        result = strategy("look ahead")
+        result = strategy("look ahead", settings=self.settings)
         result.run(Frames(frames))
         trades = result.trade_list
         trades["Date_exit"] = pd.to_datetime(trades["Date_exit"], errors="coerce")
@@ -90,8 +87,7 @@ class TestLookAhead(unittest.TestCase):
                                       expected[columns].reset_index(drop=True))
 
     def check(self, strategy, settings):
-        for key, value in settings.items():
-            setattr(Settings, key, value)
+        self.settings = Settings(**settings)
         entry = ["Symbol", "Direction", "Date_entry", "Entry_price", "Weight"]
         portfolio, trades = self.run_until(strategy)
 
@@ -117,7 +113,7 @@ class TestLookAhead(unittest.TestCase):
                 np.testing.assert_allclose(cut_portfolio.avail_amount, portfolio.avail_amount[:bars])
 
         # orders filled at the open can't depend on the rest of that day either
-        if Settings.buy_on == Settings.short_on == "Open":
+        if self.settings.buy_on == self.settings.short_on == "Open":
             for cut in pick(entry_days):
                 with self.subTest("day has just opened", cut=cut):
                     _, cut_trades = self.run_until(strategy, cut, only_open=True)

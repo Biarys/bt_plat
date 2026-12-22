@@ -194,19 +194,15 @@ class StopsTestCase(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        saved = {k: v for k, v in vars(Settings).items() if not k.startswith("__")}
-        self.addCleanup(lambda: [setattr(Settings, k, v) for k, v in saved.items()])
-        Settings.backtest_engine = "pandas"
 
     def check(self, settings, delay, must_see, **options):
-        for key, value in settings.items():
-            setattr(Settings, key, value)
+        settings = Settings(**settings)
         strategy = type("Case", (Stops,), options)
         seen, entries_while_open = set(), 0
         for stock in STOCKS:
             with self.subTest(stock):
                 data = read_prices(stock)
-                result = strategy("stops")
+                result = strategy("stops", settings=settings)
                 result.run(ReaderFactory("csv_file", os.path.join(DATA, stock + ".csv")))
                 trades = result.trade_list
                 actual = sorted(zip(trades["Date_entry"], trades["Direction"], trades["Date_exit"],
@@ -301,9 +297,7 @@ class BothWaysWithStops(CrossingWithStops):
 
 class TestStopsInPortfolio(StopsTestCase):
     def run_all(self, strategy, settings):
-        for key, value in settings.items():
-            setattr(Settings, key, value)
-        result = strategy("stops")
+        result = strategy("stops", settings=Settings(**settings))
         result.run(ReaderFactory("csv_files", DATA))
         return result
 
