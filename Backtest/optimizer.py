@@ -11,11 +11,12 @@ from Backtest.settings import Settings
 logger = logging.getLogger(__name__)
 
 _SETTINGS_FIELDS = {f.name for f in fields(Settings)}
-# prices shared by the runs of one worker process
+# prices and universe shared by the runs of one worker process
 _frames = None
+_universe = None
 
 
-def optimize(strategy, reader, params, settings=None, sort_by="Net profit", workers=None):
+def optimize(strategy, reader, params, settings=None, sort_by="Net profit", workers=None, universe=None):
     """
     Grid search: runs the strategy once for every combination of the parameter values.
 
@@ -27,11 +28,15 @@ def optimize(strategy, reader, params, settings=None, sort_by="Net profit", work
         - settings: the Settings the parameters change, default Settings()
         - sort_by: statistic of statistics.summary["All"] to sort by, highest first
         - workers: number of processes. None runs the combinations one after another
+        - universe: a ready universe for every run, such as result.universe of one run, so it
+                    isn't worked out again for each combination. See Backtest.run
 
     Returns a DataFrame with one row per combination: the parameter values, then the statistics.
     """
     settings = Settings() if settings is None else settings
     _check_params(strategy, params)
+    if universe is not None and "universe_size" in params:
+        raise ValueError("a given universe doesn't change with universe_size, leave one of them out.")
     frames = dict(reader.read_data(key) for key in reader.keys)
     names = list(params)
     combinations = [dict(zip(names, values)) for values in itertools.product(*params.values())]
@@ -39,10 +44,10 @@ def optimize(strategy, reader, params, settings=None, sort_by="Net profit", work
 
     tasks = [(strategy, settings, combination) for combination in combinations]
     if workers:
-        with ProcessPoolExecutor(workers, initializer=_share, initargs=(frames,)) as pool:
+        with ProcessPoolExecutor(workers, initializer=_share, initargs=(frames, universe)) as pool:
             summaries = list(pool.map(_run_task, tasks))
     else:
-        _share(frames)
+        _share(frames, universe)
         summaries = [_run_task(task) for task in tasks]
 
     result = pd.concat([pd.DataFrame(combinations), pd.DataFrame(summaries)], axis=1)
@@ -59,17 +64,17 @@ def _check_params(strategy, params):
             raise ValueError(f"'{name}' has no values.")
 
 
-def _share(frames):
-    global _frames
-    _frames = frames
+def _share(frames, universe=None):
+    global _frames, _universe
+    _frames, _universe = frames, universe
 
 
 def _run_task(task):
     strategy, settings, combination = task
-    return run_combination(strategy, ReaderFactory("at", _frames), settings, combination)
+    return run_combination(strategy, ReaderFactory("at", _frames), settings, combination, _universe)
 
 
-def run_combination(strategy, reader, settings, combination):
+def run_combination(strategy, reader, settings, combination, universe=None):
     """One run with the given parameter values. Returns the 'All' statistics as a dict."""
     changed = {k: v for k, v in combination.items() if k in _SETTINGS_FIELDS}
     name = ", ".join(f"{k}={v}" for k, v in combination.items())
@@ -77,4 +82,4 @@ def run_combination(strategy, reader, settings, combination):
     for k, v in combination.items():
         if k not in _SETTINGS_FIELDS:
             setattr(run, k, v)
-    return run.run(reader).statistics.summary["All"].to_dict()
+    return run.run(reader, universe=universe).statistics.summary["All"].to_dict()

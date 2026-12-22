@@ -19,7 +19,9 @@ sys.path.append(sys.path[0] + "/..")
 from Backtest.data_reader import ReaderFactory
 from Backtest.optimizer import optimize
 from Backtest.settings import Settings
+from Tests import test_portfolio_accounting as accounting
 from Tests.test_multicharts import AT_NEXT_OPEN, FOLDER, TEN_SHARES, Cross, load_prices
+from Tests.test_universe import TopMomentum
 
 GRID = {"fast": [5, 10, 15], "slow": [20, 25, 30]}
 # our statistic: MultiCharts column
@@ -65,6 +67,21 @@ class TestOptimizer(unittest.TestCase):
         # twice the shares, twice the profit
         self.assertAlmostEqual(result["Net profit"][1], 2 * result["Net profit"][0])
         self.assertEqual(result["Trades"][0], result["Trades"][1])
+
+    def test_a_given_universe_is_used_by_every_run(self):
+        reader = ReaderFactory("csv_files", accounting.data_path())
+        grid = {"pct_invest": [0.2, 0.4]}
+        scored = optimize(TopMomentum, reader, grid, sort_by=None)
+        universe = TopMomentum("x", settings=Settings(pct_invest=0.2)).run(reader).universe
+        given = optimize(TopMomentum, reader, grid, sort_by=None, universe=universe)
+        many = optimize(TopMomentum, reader, grid, sort_by=None, universe=universe, workers=2)
+        pd.testing.assert_frame_equal(given, scored)
+        pd.testing.assert_frame_equal(many, scored)
+        # nothing is anybody's member, so nothing trades
+        empty = optimize(TopMomentum, reader, grid, sort_by=None, universe=universe & False)
+        self.assertTrue((empty["Trades"] == 0).all())
+        with self.assertRaises(ValueError):
+            optimize(TopMomentum, reader, {"universe_size": [1, 2]}, universe=universe)
 
     def test_unknown_or_empty_parameters_are_refused(self):
         for params in ({"no_such_thing": [1]}, {"logic": [1]}, {"fast": []}):

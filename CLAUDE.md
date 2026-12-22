@@ -108,6 +108,8 @@ runs every combination and returns one row per combination with the `summary["Al
 A parameter is a `Settings` field (changed with `replace`) or an attribute the strategy class
 sets, such as `fast = 5`, which `logic` reads as `self.fast`. The prices are read once; with
 `workers` the runs go to a process pool, so the strategy class must be importable.
+`universe=result.universe` gives every run the same universe, so it isn't scored again for each
+combination; `universe_size` can't be a parameter then.
 
 ### Writing a strategy
 
