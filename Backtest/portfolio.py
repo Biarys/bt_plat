@@ -11,8 +11,9 @@ class Portfolio:
     Simulates the portfolio bar by bar.
 
     - value:         cash plus open positions at the bar's close
-    - avail_amount:  cash not tied up in positions. An entry, long or short, sets aside its
-                     entry value; the exit returns that value plus the trade's profit.
+    - avail_amount:  cash not tied up in positions. An entry, long or short, sets aside
+                     settings.margin of its entry value, all of it by default; the exit returns
+                     that amount plus the trade's profit. The rest of a long is borrowed.
                      Short sale proceeds are never counted as available.
     - fees:          commission paid on each bar, already taken out of avail_amount
     - weights:       shares held at the bar's close (time x assets), negative for shorts
@@ -88,13 +89,16 @@ class Portfolio:
             e.add_note(f"on bar {self.idx[current_bar_int]}")
             raise
 
-    @staticmethod
-    def _position_value(shares, price, entry_price):
+    def _position_value(self, shares, price, entry_price):
         """
-        What positions are worth at price. A long is worth shares * price. A short is worth
-        the entry value set aside for it plus its profit (shares are negative).
+        What positions are worth at price: the amount set aside at entry plus the profit
+        (shares are negative for shorts). With margin 1 a long is worth shares * price.
         """
-        return np.where(shares < 0, shares * (price - 2 * entry_price), shares * price).sum()
+        # margin * |shares| * entry_price + shares * (price - entry_price), written so that margin 1
+        # gives exactly shares * price for longs
+        margin = self.settings.margin
+        return np.where(shares < 0, shares * (price - (1 + margin) * entry_price),
+                        shares * price - (1 - margin) * shares * entry_price).sum()
 
     def _open_positions(self, current_bar_int):
         """
@@ -130,13 +134,14 @@ class Portfolio:
         # missing ranks go last, ties go by asset name
         entries.sort(key=lambda e: (np.isnan(ranks[e[0]]), -np.nan_to_num(ranks[e[0]]), self.keys[e[0]]))
 
-        avail_amount = self.avail_amount[current_bar_int] - self._open_short_losses(current_bar_int)
+        margin = self.settings.margin
+        avail_amount = self.avail_amount[current_bar_int] - self._open_losses(current_bar_int)
         for asset, side, shares, fallback, price in entries:
             # a 100% entry has no room for commission, or for what its own reversal lost today
-            if shares * price + _commission(shares, price, self.settings) > avail_amount:
+            if margin * shares * price + _commission(shares, price, self.settings) > avail_amount:
                 shares = fallback
             fee = _commission(shares, price, self.settings)
-            cost = shares * price + fee
+            cost = margin * shares * price + fee
             if cost > avail_amount:
                 continue
             self.weights[current_bar_int][asset] = side * shares
@@ -146,17 +151,19 @@ class Portfolio:
             self.avail_amount[current_bar_int] -= cost
             self.fees[current_bar_int] += fee
 
-    def _open_short_losses(self, current_bar_int):
+    def _open_losses(self, current_bar_int):
         """
-        Losses on open shorts at the previous close, which is also what entries are sized from.
-        Buying the shares back costs that much more than was set aside, so it can't be spent.
-        Longs are paid in full at entry, so their losses never need more cash.
+        Losses at the previous close, which is also what entries are sized from, on positions
+        held with borrowed shares or money: shorts, and longs when margin is below 1. Closing them
+        gives back that much less than was set aside, so it can't be spent. Longs paid in full
+        can't lose more than they cost, so their losses never need more cash.
         """
         if current_bar_int == 0:
             return 0
         shares = self.weights[current_bar_int]
         profit = shares * (self._close[current_bar_int - 1] - self.entry_price)
-        return -profit[(shares < 0) & (profit < 0)].sum()
+        borrowed = shares < 0 if self.settings.margin == 1 else shares != 0
+        return -profit[borrowed & (profit < 0)].sum()
 
     def _close_positions(self, current_bar_int, late):
         """Closes this bar's exits: the late ones, or all others."""
@@ -176,8 +183,8 @@ class Portfolio:
 
     def _position_sizer(self, port_value, price, current_bar_int, affected_assets, include_fees=False):
         """
-        Returns shares for each entry price. With include_fees the amount to invest has to cover
-        the entry commission too. A fixed share size never changes.
+        Returns shares for each entry price. With include_fees the cash set aside for the amount to
+        invest has to cover the entry commission too. A fixed share size never changes.
         """
         if self.settings.position_size_type == "share":
             return self.settings.position_size_value
@@ -192,9 +199,12 @@ class Portfolio:
 
         shares = to_invest / price
         if include_fees:
-            # the commission is the larger of two amounts, so there has to be room for both
-            with_minimum = (to_invest - self.settings.commission_min) / price
-            with_rate = to_invest / (price * (1 + self.settings.commission_pct) + self.settings.commission_per_share)
+            # the commission is the larger of two amounts, so there has to be room for both.
+            # It is paid in full, while only margin of the shares' value is
+            margin = self.settings.margin
+            with_minimum = (to_invest - self.settings.commission_min / margin) / price
+            with_rate = to_invest / (price * (1 + self.settings.commission_pct / margin)
+                                     + self.settings.commission_per_share / margin)
             shares = np.maximum(np.minimum(with_minimum, with_rate), 0)
 
         scale = 10**self.settings.round_to_decimals

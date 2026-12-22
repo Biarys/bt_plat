@@ -84,6 +84,9 @@ aggregate -> `Portfolio` -> `build_trade_list` -> `BacktestResult`.
    transaction-price indexes, sizes positions via `_position_sizer`
    (`settings.position_size_type`: `pct` | `share` | `amount` | `custom`), and builds the
    equity curve. Weights are a numpy array of **share counts** (negative for shorts).
+   An entry sets aside `settings.margin` of its value (1 by default, 0.5 buys twice the cash),
+   and losses on open shorts and on borrowed longs can't be spent (`_open_losses`). There is no
+   margin call.
 6. **Results** ([Backtest/results.py](Backtest/results.py)) - `build_trade_list` joins trades
    to portfolio weights and produces the final per-trade P&L DataFrame.
 7. **Result** ([Backtest/results.py](Backtest/results.py)) - `run()` returns a frozen

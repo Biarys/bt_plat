@@ -98,7 +98,7 @@ class Ranked(CloseOverSMA):
     ranked = True
 
 
-# run: strategy, settings, one portfolio of all stocks
+# run: strategy, settings, one portfolio of all stocks (otherwise each stock alone)
 RUNS = {
     1: (Cross, {**AT_CLOSE, **TEN_SHARES}, False),
     2: (Cross, {**AT_NEXT_OPEN, **TEN_SHARES}, False),
@@ -114,10 +114,13 @@ RUNS = {
     12: (TwoStops, {**AT_NEXT_OPEN, **TEN_SHARES}, False),
     "13a": (Cross, {**AT_NEXT_OPEN, **TEN_SHARES, "slippage": 0.05}, False),
     "13b": (FixedStop, {**AT_NEXT_OPEN, **TEN_SHARES, "slippage": 0.05}, False),
+    15: (LongOnly, {**AT_NEXT_OPEN, **percent(2), "margin": 0.5}, False),
     17: (StopAndTarget, {**AT_NEXT_OPEN, **TEN_SHARES}, True),
 }
 # runs made with tests4.txt, which makes MultiCharts skip the first bar of each file
-SKIP_FIRST_BAR = {17}
+SKIP_FIRST_BAR = {15, 17}
+# runs exported for some stocks only, one file per stock
+ONLY = {15: ("DY", "JPM")}
 
 
 def load_prices(stock, skip_first_bar=False):
@@ -155,12 +158,15 @@ class TestMultiCharts(unittest.TestCase):
         cls.addClassCleanup(cls.pool.shutdown, cancel_futures=True)
         cls.results = {
             run: [cls.pool.submit(run_backtest, run, stocks)
-                  for stocks in ([STOCKS] if portfolio else [(stock,) for stock in STOCKS])]
+                  for stocks in ([STOCKS] if portfolio else [(stock,) for stock in ONLY.get(run, STOCKS)])]
             for run, (_, _, portfolio) in RUNS.items()}
 
     def compare(self, run, price_error=1e-6, share_error=0, until=None, slippage=0):
         ours = pd.concat([result.result() for result in self.results[run]])
-        files = [f"run_07_{stock}.csv" for stock in STOCKS] if run == 7 else [f"run_{run:0>2}.csv"]
+        if run in (7, 15):
+            files = [f"run_{run:0>2}_{stock}.csv" for stock in ONLY.get(run, STOCKS)]
+        else:
+            files = [f"run_{run:0>2}.csv"]
         theirs = pd.concat([pd.read_csv(os.path.join(FOLDER, "trades", file)) for file in files])
         if slippage:
             # MultiCharts takes slippage off the profit and keeps the prices, we fill worse
@@ -188,9 +194,9 @@ class TestMultiCharts(unittest.TestCase):
         check("Entry_price", 1e-6)
         check("Exit_price", price_error)
         check("Weight", share_error)
-        if not share_error:
-            # includes commission
-            check("Dollar_profit", both["Weight"] * price_error + 1e-4)
+        # includes commission
+        check("Dollar_profit", both["Weight"] * price_error
+              + share_error * (both["Exit_price"] - both["Entry_price"]).abs() + 1e-4)
 
     def test_01_close_fills(self):
         self.compare(1)
@@ -238,6 +244,14 @@ class TestMultiCharts(unittest.TestCase):
 
     def test_13b_slippage_with_stop(self):
         self.compare("13b", price_error=0.0100001, until="2024-08-16", slippage=0.05)
+
+    def test_15_margin(self):
+        """
+        Long only with 200% of equity and margin 50%. On 1977-06-30 the JPM size is exactly 7602
+        shares: MultiCharts adds 0.000001 before rounding down and buys 7602, we get 7601. The
+        next size is one share apart the other way, because of the different profit.
+        """
+        self.compare(15, share_error=1)
 
     # MultiCharts rounds stops and targets to the cent. On 2025-11-13 it opens a DY trade that
     # we skip, because the cash doesn't cover it

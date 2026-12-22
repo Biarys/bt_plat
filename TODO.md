@@ -71,9 +71,10 @@ earlier items unblock or de-risk later ones.
       the summary, or of any price Series with `result.with_benchmark(prices)`.
 - [ ] **Cost model**: short borrow, interest on idle cash, maximum commission per order.
       Per-share, percentage and minimum commission, slippage and spread are done.
-- [ ] **Margin**: every long is paid in full today. With borrowed money, losses on open longs
-      also have to reduce what can be spent, next to `Portfolio._open_short_losses`. Belongs with
-      the forced close in Tier 0.
+- [x] **Margin**: `Settings.margin` is the share of an entry's value paid in cash, the rest is
+      borrowed. Losses on open borrowed longs can't be spent, like losses on shorts
+      (`Portfolio._open_losses`). Checked against MultiCharts run 15. No margin call yet, that
+      belongs with the forced close in Tier 0.
 - [ ] **Universe selection / ranking**, needs a hook that sees all assets before `logic`
       (the unused `preprocessing()` was deleted).
       Ranking entries when cash is short is done (`cond.rank`).

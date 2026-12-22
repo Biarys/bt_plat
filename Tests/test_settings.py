@@ -17,7 +17,8 @@ class TestSettings(unittest.TestCase):
     def test_bad_values_are_refused(self):
         for bad in ({"buy_on": "open"}, {"cover_on": "Volume"}, {"sell_delay": -1}, {"short_delay": 1.5},
                     {"position_size_type": "percent"}, {"backtest_engine": "dask"},
-                    {"start_amount": 0}, {"commission_pct": -0.001}, {"slippage": -0.01}):
+                    {"start_amount": 0}, {"commission_pct": -0.001}, {"slippage": -0.01},
+                    {"margin": 0}, {"margin": 1.5}):
             with self.subTest(**bad), self.assertRaises(ValueError):
                 Settings(**bad)
 

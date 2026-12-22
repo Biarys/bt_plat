@@ -49,7 +49,7 @@ For run 9 put the stocks in alphabetical order in Portfolio Trader. The script l
 
 ## 1. Current features
 
-All 15 are exported and compared in `test_multicharts.py`, except run 16, which is in
+All 16 are exported and compared in `test_multicharts.py`, except run 16, which is in
 `test_optimizer.py`. A tick means they match.
 
 - [x] **1. Close fills.** SMA cross, filled at the close of the signal bar.
@@ -84,6 +84,12 @@ All 15 are exported and compared in `test_multicharts.py`, except run 16, which 
       bar plus 3 x ATR (minus for shorts). Made with `tests4.txt`, so the first bar of each file is
       dropped. Compared until 2025-11-13, when MultiCharts opens a DY trade that we skip because
       the cash doesn't cover it.
+- [x] **15. Margin.** Run 2, long only, on DY alone and JPM alone, with 200% of equity per trade
+      and margin 50%. Made with `tests4.txt`, so the first bar is dropped. DY matches exactly. Two
+      JPM sizes are one share apart: on 1977-06-30 the size is exactly 7602 shares, MultiCharts adds
+      0.000001 before rounding down and we don't, and the next size follows from that profit.
+      Runs alone, so it never has two positions open and doesn't check that losses on open longs
+      can't be spent. `test_margin.py` does.
 - [x] **16. Optimizer.** Run 2 on AAPL with SMA 5, 10, 15 against 20, 25, 30. Made with
       `tests4.txt`, so the first bar is dropped. `optimizer_16_AAPL.csv` has one row per pair
       instead of trades. Net profit, gross profit and loss, profit factor and the numbers of
@@ -104,9 +110,6 @@ every trade.
       monthly results. Run-up and drawdown in their trade lists are MFE and MAE. Interest rate is 0,
       minimum acceptable return 2%. Saved in `Tests/MultiCharts/reports` for runs 1, 7 (AAPL) and 8,
       see below.
-- [x] **15. Margin.** Exported for DY and JPM. Run 2, long only, with 200% of equity per trade and
-      margin 50%. Allow 2 shares of difference for JPM: MultiCharts bought one share less on
-      1970-11-13, when the money was exactly enough, and later sizes follow from that.
 - [ ] **18. Forex or intraday.** Run 2 on one currency pair with fractional sizes. Needs a new data
       file, which has to be imported into both programs.
 - [x] **19. Account runs out.** Exported for DY. One short with 100% of equity, never closed.

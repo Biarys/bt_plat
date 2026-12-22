@@ -28,6 +28,9 @@ class Settings:
     cover_delay: int = 0
 
     pct_invest: float = 0.1
+    # share of an entry's value paid in cash, the rest is borrowed. 0.5 buys twice the cash.
+    # Shorts set aside the same share of their value. There is no margin call
+    margin: float = 1.0
     round_to_decimals: int = 0
 
     position_size_type: str = "pct"
@@ -66,6 +69,8 @@ class Settings:
                 f"position_size_type must be one of {POSITION_SIZE_TYPES}, got {self.position_size_type!r}")
         if self.backtest_engine.lower() not in ENGINES:
             raise ValueError(f"backtest_engine must be one of {ENGINES}, got {self.backtest_engine!r}")
+        if not 0 < self.margin <= 1:
+            raise ValueError(f"margin must be above 0 and at most 1, got {self.margin!r}")
         if self.start_amount <= 0:
             raise ValueError(f"start_amount must be above 0, got {self.start_amount!r}")
         for name in ("commission_per_share", "commission_pct", "commission_min",
