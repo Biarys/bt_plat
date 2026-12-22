@@ -108,7 +108,7 @@ def data_path(stock=None):
 def load_closes(stocks):
     closes = [pd.read_csv(data_path(s), index_col="Date", parse_dates=True)["Close"].rename(s)
               for s in stocks]
-    return pd.concat(closes, axis=1).sort_index().ffill()
+    return pd.concat(closes, axis=1, sort=True).ffill()
 
 
 def load_baseline(folder, stock):
@@ -124,7 +124,7 @@ def rebuild_from_trades(trades, closes, start_amount):
     """
     equity = np.full(len(closes), float(start_amount))
     cash = np.full(len(closes), float(start_amount))
-    exits = pd.to_datetime(trades["Date_exit"], errors="coerce")
+    exits = pd.to_datetime(trades["Date_exit"], errors="coerce", format="ISO8601")
     for (_, trade), exit_date in zip(trades.iterrows(), exits):
         sign = 1 if trade["Direction"] == "Long" else -1
         size, entry = trade["Weight"], trade["Entry_price"]
@@ -144,7 +144,7 @@ def equity_before_entries(trades, closes, start_amount):
     bar's exits left of it if they lost money since then.
     """
     equity, _ = rebuild_from_trades(trades, closes, start_amount)
-    exits = pd.to_datetime(trades["Date_exit"], errors="coerce")
+    exits = pd.to_datetime(trades["Date_exit"], errors="coerce", format="ISO8601")
     result = []
     for date in trades["Date_entry"]:
         bar = closes.index.get_loc(date)
@@ -170,7 +170,7 @@ def expected_weights(trades, closes, start_amount, wanted, ranks=None):
     _, cash = rebuild_from_trades(trades, closes, start_amount)
     before, after_exits = [pd.Series(e, index=trades.index)
                            for e in equity_before_entries(trades, closes, start_amount)]
-    exits = pd.to_datetime(trades["Date_exit"], errors="coerce").fillna(pd.Timestamp.max)
+    exits = pd.to_datetime(trades["Date_exit"], errors="coerce", format="ISO8601").fillna(pd.Timestamp("2200-01-01"))
     shorts = trades[(trades["Direction"] == "Short") & (trades["Weight"] > 0)]
     result = pd.Series(0.0, index=trades.index)
     for date, entries in trades.groupby("Date_entry"):
@@ -429,7 +429,7 @@ class TestOppositeSignalReverses(AccountingTestCase):
         for stock in STOCKS:
             with self.subTest(stock):
                 trades = self.run_backtest(UnrelatedRules, stock, settings).trade_list
-                exits = pd.to_datetime(trades["Date_exit"], errors="coerce")
+                exits = pd.to_datetime(trades["Date_exit"], errors="coerce", format="ISO8601")
                 actual = [(direction, entry, None if pd.isna(exit_date) else exit_date)
                           for direction, entry, exit_date
                           in zip(trades["Direction"], trades["Date_entry"], exits)]

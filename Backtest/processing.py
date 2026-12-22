@@ -192,7 +192,7 @@ def generate_trade_signals(rep):
     long_df = _merge_signals([sell | short, buy], [C.SELL, C.BUY], rep, C.LONG)
     short_df = _merge_signals([cover | buy, short], [C.COVER, C.SHORT], rep, C.SHORT)
 
-    all_merged = pd.concat([long_df, short_df], axis=1)
+    all_merged = pd.concat([long_df, short_df], axis=1, sort=True)
     all_merged.index.name = "Date"
     return all_merged, bar_exits
 
@@ -368,8 +368,8 @@ def generate_trades(rep, all_merged, trans_prices_dict, bar_exits):
     long[C.DIRECTION] = C.LONG
     short[C.DIRECTION] = C.SHORT
 
-    long = long.join(sell, how="outer", lsuffix="_entry", rsuffix="_exit")
-    short = short.join(cover, how="outer", lsuffix="_entry", rsuffix="_exit")
+    long = long.join(sell, how="outer", suffixes=("_entry", "_exit"))
+    short = short.join(cover, how="outer", suffixes=("_entry", "_exit"))
 
     trades = pd.concat([long, short])
 
@@ -378,12 +378,10 @@ def generate_trades(rep, all_merged, trans_prices_dict, bar_exits):
 
     trades[C.SYMBOL] = rep.name
 
-    trades.rename(
-        columns={
-            rep.name + "_entry": C.ENTRY_PRICE,
-            rep.name + "_exit": C.EXIT_PRICE,
-        },
-        inplace=True)
+    trades = trades.rename(columns={
+        rep.name + "_entry": C.ENTRY_PRICE,
+        rep.name + "_exit": C.EXIT_PRICE,
+    })
 
     trades[C.MFE], trades[C.MAE] = _find_excursions(rep, trades, bar_exits)
 

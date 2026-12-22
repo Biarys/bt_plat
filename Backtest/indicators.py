@@ -51,7 +51,7 @@ class ATR(Indicator):
         temp["Method1"] = self.data["High"] - self.data["Low"]
         temp["Method2"] = abs(self.data["High"] - self.data["Close"].shift())
         temp["Method3"] = abs(self.data["Low"] - self.data["Close"].shift())
-        temp = temp.max(1) # get max of all 3 methods
+        temp = temp.max(axis=1) # get max of all 3 methods
         # the first value is a plain average, later ones are smoothed from it
         seeded = temp.where(np.arange(len(temp)) >= self.period, temp.rolling(self.period).mean())
         return seeded.ewm(alpha=1 / self.period, adjust=False).mean()

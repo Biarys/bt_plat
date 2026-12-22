@@ -27,7 +27,7 @@ def build_trade_list(trades, idx, keys, entry_shares, settings, last_dates) -> p
     trade_list = trades.copy()
     trade_list[C.DATE_EXIT] = trade_list[C.DATE_EXIT].astype(str)
     trade_list = trade_list.sort_values(by=[C.DATE_EXIT, C.DATE_ENTRY, C.SYMBOL])
-    trade_list.reset_index(drop=True, inplace=True)
+    trade_list = trade_list.reset_index(drop=True)
 
     # ! a work around failing dates, when buy and sell occur on the same candle -> a null row appears for entry stats
     # trade_list.dropna(inplace=True)
@@ -98,7 +98,7 @@ def build_trade_list(trades, idx, keys, entry_shares, settings, last_dates) -> p
     trade_list[C.POSITION_VALUE] = trade_list[C.WEIGHT] * trade_list[C.ENTRY_PRICE]
 
     # time held. Open trades are measured to the asset's last bar, same as their exit price
-    exit_dt = pd.to_datetime(trade_list[C.DATE_EXIT], errors="coerce")
+    exit_dt = pd.to_datetime(trade_list[C.DATE_EXIT], errors="coerce", format="ISO8601")
     exit_dt = exit_dt.fillna(trade_list[C.SYMBOL].map(last_dates))
     trade_list[C.TRADE_DURATION] = exit_dt - trade_list[C.DATE_ENTRY]
     trade_list[C.FEES] = fees
