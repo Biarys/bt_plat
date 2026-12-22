@@ -82,6 +82,7 @@ class PandasEngine(Engine):
 
             # Allow postprocessing to modify these conditions if needed
             postprocessing_func(current_asset, local_cond)
+            local_cond._check(current_asset.index)
             
             local_cond.buy.name, local_cond.sell.name, local_cond.short.name, local_cond.cover.name = [C.BUY, C.SELL, C.SHORT, C.COVER]
             local_cond._combine() # combine all conds into all

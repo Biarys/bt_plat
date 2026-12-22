@@ -513,6 +513,23 @@ class Cond:
 
         self.targets.append((buy_or_short, level))
 
+    def _check(self, index):
+        """
+        Each condition the strategy set must be a boolean Series on the asset's dates. Anything
+        else, such as a DataFrame, would be misread without an error.
+        """
+        for side in ("buy", "sell", "short", "cover"):
+            value = getattr(self, side)
+            # not set
+            if isinstance(value, pd.DataFrame) and value.empty:
+                continue
+            if not isinstance(value, pd.Series):
+                raise TypeError(f"cond.{side} must be a boolean Series, got {type(value).__name__}.")
+            if not pd.api.types.is_bool_dtype(value):
+                raise TypeError(f"cond.{side} must be a boolean Series, got dtype {value.dtype}.")
+            if not value.index.equals(index):
+                raise ValueError(f"cond.{side} must have the same dates as the asset's data.")
+
     def _combine(self):
         conds = [self.buy, self.sell, self.short, self.cover]
         for df in conds:

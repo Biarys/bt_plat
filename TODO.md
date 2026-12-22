@@ -60,10 +60,9 @@ earlier items unblock or de-risk later ones.
       `Backtest.data`, `invested`, `cap_used`, `profit` and unused helpers in `utils.py`.
       `custom_stop_size` stays: it is the per-bar size for `position_size_type="custom"`, one
       Series for all assets, so it still can't vary per asset.
-- [ ] **Fix the `Indicator` return-type ambiguity.** `SMA(data, "Close", 5)` returns a Series;
-      `SMA(data, ["Close"], 5)` returns a DataFrame - `main.py` and `platform_core.py`'s own
-      `__main__` block disagree on which form to use. Commit to Series, validate at the engine
-      boundary with a real error instead of the current silent `.name` assignment failure mode.
+- [x] **Fix the `Indicator` return-type ambiguity.** `SMA` takes one column name and returns a
+      Series. The engine checks that `cond.buy`/`sell`/`short`/`cover` are boolean Series on the
+      asset's dates and raises otherwise.
 - [ ] **Trim the try/except/log/reraise boilerplate** repeated at every layer - it re-logs the
       same traceback at each level without adding information. Prefer validating at boundaries.
 

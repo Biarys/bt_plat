@@ -119,7 +119,9 @@ several assets enter on one bar; an entry that costs more than the cash left is 
 missing legs with `False`.
 
 Indicators ([Backtest/indicators.py](Backtest/indicators.py)) subclass `Indicator` and do their
-work in `__call__`, so strategy code reads `sma5()` rather than `sma5`. Timeframe helpers
+work in `__call__`, so strategy code reads `sma5()` rather than `sma5`. They return a Series; `SMA` takes
+one column name. Each condition set on `cond` must be a boolean Series with the asset's dates, or
+`_processing` raises (`Cond._check`). Timeframe helpers
 (`time_frame_set` / `time_frame_restore`) live in [Backtest/algos.py](Backtest/algos.py).
 
 Column and trade-list names are centralized in [Backtest/constants.py](Backtest/constants.py) -

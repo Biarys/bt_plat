@@ -22,19 +22,16 @@ class Indicator(metaclass=abc.ABCMeta):
 
 
 class SMA(Indicator):
-    """Implementation of Simple Moving Average"""
+    """Simple moving average of one column, as a Series. Empty until there are `period` bars."""
 
-    def __init__(self, time_series, cols, period):
-        self.data = time_series[cols]
+    def __init__(self, time_series, col, period):
+        if not isinstance(col, str):
+            raise TypeError(f"SMA takes one column name, such as \"Close\", got {col!r}.")
+        self.data = time_series[col]
         self.period = period
 
     def __call__(self):
-        self.result = self.data.rolling(self.period).mean().round(4)
-        # fillna cuz NaNs result from mean() are strings
-        self.result.fillna(np.nan, inplace=True)
-        # need to convert dataframe to series for comparison with series
-        # return pd.Series(self.result["Close"], self.result.index)
-        return self.result
+        return self.data.rolling(self.period).mean().round(4)
 
 class ATR(Indicator):
     """
