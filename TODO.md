@@ -63,8 +63,8 @@ earlier items unblock or de-risk later ones.
 - [x] **Fix the `Indicator` return-type ambiguity.** `SMA` takes one column name and returns a
       Series. The engine checks that `cond.buy`/`sell`/`short`/`cover` are boolean Series on the
       asset's dates and raises otherwise.
-- [ ] **Trim the try/except/log/reraise boilerplate** repeated at every layer - it re-logs the
-      same traceback at each level without adding information. Prefer validating at boundaries.
+- [x] **Trim the try/except/log/reraise boilerplate.** Only `run()` logs an error now. The engine
+      adds the asset's name to it and the portfolio loop the bar's date, as exception notes.
 
 ## Tier 2 - missing features (build in this order)
 

@@ -51,19 +51,15 @@ class PandasEngine(Engine):
         Runs the backtest logic over all assets in data and aggregates results.
         Returns a dictionary containing the aggregated metrics.
         """
-        try:
-            logger.info("Running backtest with PandasEngine.")
-            results = []
-            for name in data.keys:
-                logger.info(f"Processing {name} with PandasEngine.")
-                _current_asset_tuple = data.read_data(name)
-                res = PandasEngine._processing(_current_asset_tuple, self.bt.settings, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size)
-                results.append(res)
+        logger.info("Running backtest with PandasEngine.")
+        results = []
+        for name in data.keys:
+            logger.info(f"Processing {name} with PandasEngine.")
+            _current_asset_tuple = data.read_data(name)
+            res = PandasEngine._processing(_current_asset_tuple, self.bt.settings, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size)
+            results.append(res)
                 
-            return _aggregate_results(results)
-        except Exception as e:
-            logger.exception(f"Error in PandasEngine run: {e}")
-            raise
+        return _aggregate_results(results)
 
     @staticmethod
     def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None): #for single asset
@@ -113,7 +109,7 @@ class PandasEngine(Engine):
             
             return res
         except Exception as e:
-            logger.exception(f"Error in PandasEngine _processing for {name}: {e}")
+            e.add_note(f"while processing {name}")
             raise
 
 class SparkEngine(Engine):
@@ -124,43 +120,38 @@ class SparkEngine(Engine):
         """
         from pyspark.sql import SparkSession
         
-        try:
-            logger.info("Initializing SparkSession.")
-            spark = SparkSession.builder \
-                .appName(f"BacktestEngine_{self.bt.name}") \
-                .getOrCreate()
-            sc = spark.sparkContext
+        logger.info("Initializing SparkSession.")
+        spark = SparkSession.builder \
+            .appName(f"BacktestEngine_{self.bt.name}") \
+            .getOrCreate()
+        sc = spark.sparkContext
             
-            logger.info("Distributing Backtest task over Spark cluster.")
+        logger.info("Distributing Backtest task over Spark cluster.")
             
-            # Distribute keys to cluster.
-            keys_rdd = sc.parallelize(data.keys)
+        # Distribute keys to cluster.
+        keys_rdd = sc.parallelize(data.keys)
             
-            # Define a mapper function that encapsulates reading and processing
-            # Extract functions before mapping so worker doesn't try to serialize the whole `self.bt` object
-            logic_func = self.bt.logic
-            postprocessing_func = self.bt.postprocessing
-            custom_size = self.bt.custom_stop_size
-            # pickled with map_logic, so the workers get this run's settings
-            settings = self.bt.settings
+        # Define a mapper function that encapsulates reading and processing
+        # Extract functions before mapping so worker doesn't try to serialize the whole `self.bt` object
+        logic_func = self.bt.logic
+        postprocessing_func = self.bt.postprocessing
+        custom_size = self.bt.custom_stop_size
+        # pickled with map_logic, so the workers get this run's settings
+        settings = self.bt.settings
 
-            def map_logic(name):
-                # We do the read locally on the worker
-                _current_asset_tuple = data.read_data(name)
-                return PandasEngine._processing(
-                    _current_asset_tuple,
-                    settings,
-                    logic_func,
-                    postprocessing_func,
-                    custom_size,
-                )
+        def map_logic(name):
+            # We do the read locally on the worker
+            _current_asset_tuple = data.read_data(name)
+            return PandasEngine._processing(
+                _current_asset_tuple,
+                settings,
+                logic_func,
+                postprocessing_func,
+                custom_size,
+            )
             
-            # Execute on cluster
-            results = keys_rdd.map(map_logic).collect()
+        # Execute on cluster
+        results = keys_rdd.map(map_logic).collect()
             
-            logger.info("Aggregating Spark results on driver.")
-            return _aggregate_results(results)
-
-        except Exception as e:
-            logger.exception(f"Error in SparkEngine run: {e}")
-            raise
+        logger.info("Aggregating Spark results on driver.")
+        return _aggregate_results(results)

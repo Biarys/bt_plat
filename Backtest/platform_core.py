@@ -100,49 +100,45 @@ class Backtest():
         """
         Calculate profit and loss for the strategy
         """
-        try:
-            logger.info("Backtester started!")
-            self._statistics = None
-            results = self.engine.run(data) # get data for single assets
+        logger.info("Backtester started!")
+        self._statistics = None
+        results = self.engine.run(data) # get data for single assets
             
-            # assign returned results to self to maintain compatibility
-            self.agg_trans_prices.buy_price = results["buy_price"]
-            self.agg_trans_prices.sell_price = results["sell_price"]
-            self.agg_trans_prices.short_price = results["short_price"]
-            self.agg_trans_prices.cover_price = results["cover_price"]
-            self.agg_trans_prices.late_exit = results["late_exit"]
-            self.agg_trades.price_fluctuation_dollar = results["price_fluctuation_dollar"]
-            self.agg_trades.trades = results["trades"]
-            if "custom_stop" in results:
-                self.agg_custom_stop = results["custom_stop"]
+        # assign returned results to self to maintain compatibility
+        self.agg_trans_prices.buy_price = results["buy_price"]
+        self.agg_trans_prices.sell_price = results["sell_price"]
+        self.agg_trans_prices.short_price = results["short_price"]
+        self.agg_trans_prices.cover_price = results["cover_price"]
+        self.agg_trans_prices.late_exit = results["late_exit"]
+        self.agg_trades.price_fluctuation_dollar = results["price_fluctuation_dollar"]
+        self.agg_trades.trades = results["trades"]
+        if "custom_stop" in results:
+            self.agg_custom_stop = results["custom_stop"]
             
-            # prepare data for portfolio
-            self.idx = self.agg_trades.price_fluctuation_dollar.index
-            self.idx = pd.Index(self.idx, dtype=object)
-            self.keys = [name.split(".csv")[0] for name in data.keys]
-            # check to assure order of columns is the same among all dataframes. Otherwise results will be wrong
-            # buy_price has a column for every asset, even if nothing was bought
-            # TODO: check the columns of the other dataframes too
-            assert all(self.keys == self.agg_trans_prices.buy_price.columns), "self.keys are not identical among dataframes"
+        # prepare data for portfolio
+        self.idx = self.agg_trades.price_fluctuation_dollar.index
+        self.idx = pd.Index(self.idx, dtype=object)
+        self.keys = [name.split(".csv")[0] for name in data.keys]
+        # check to assure order of columns is the same among all dataframes. Otherwise results will be wrong
+        # buy_price has a column for every asset, even if nothing was bought
+        # TODO: check the columns of the other dataframes too
+        assert all(self.keys == self.agg_trans_prices.buy_price.columns), "self.keys are not identical among dataframes"
             
-            # nan in the beg cuz of .shift while finding priceFluctuation
-            # to avoid nan in the beg
-            self.agg_trades.price_fluctuation_dollar.iloc[0] = 0
+        # nan in the beg cuz of .shift while finding priceFluctuation
+        # to avoid nan in the beg
+        self.agg_trades.price_fluctuation_dollar.iloc[0] = 0
 
-            self.portfolio = Portfolio(results["close"], self.idx, self.keys, self.settings)
-            self.portfolio.run_portfolio(self.agg_trans_prices, self.agg_custom_stop, results["entry_rank"])
+        self.portfolio = Portfolio(results["close"], self.idx, self.keys, self.settings)
+        self.portfolio.run_portfolio(self.agg_trans_prices, self.agg_custom_stop, results["entry_rank"])
 
-            self.trade_list = build_trade_list(
-                self.agg_trades.trades,
-                self.idx,
-                self.keys,
-                self.portfolio.entry_shares,
-                self.settings,
-                results["close"].apply(pd.Series.last_valid_index),
-            )
-        except Exception as e:
-            logger.exception(e)
-            raise
+        self.trade_list = build_trade_list(
+            self.agg_trades.trades,
+            self.idx,
+            self.keys,
+            self.portfolio.entry_shares,
+            self.settings,
+            results["close"].apply(pd.Series.last_valid_index),
+        )
 
 if __name__ == "__main__":
     from Backtest.log import setup_log

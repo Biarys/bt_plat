@@ -65,6 +65,11 @@ class TestConditions(unittest.TestCase):
             with self.subTest(name), self.assertRaises(error):
                 self.run_with(make_buy)
 
+    def test_an_error_names_the_asset(self):
+        with self.assertRaises(TypeError) as caught:
+            self.run_with(lambda d: d[C.CLOSE] - d[C.OPEN])
+        self.assertIn("while processing AAPL", caught.exception.__notes__)
+
 
 if __name__ == "__main__":
     unittest.main()

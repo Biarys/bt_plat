@@ -37,27 +37,23 @@ class Portfolio:
         self.keys = keys
 
     def run_portfolio(self, agg_trans_prices, agg_custom_stop, entry_rank):
-        try:
-            self._prepare_arrays(agg_trans_prices, agg_custom_stop, entry_rank)
-            close = self._close
-            for current_bar_int in range(len(self.idx)):
-                if current_bar_int > 0:
-                    prev_bar = current_bar_int - 1
-                    # value is still the previous close here, new positions are sized from it
-                    for rolled in (self.avail_amount, self.value, self.weights):
-                        _roll_prev_value_np(rolled, current_bar_int, prev_bar)
+        self._prepare_arrays(agg_trans_prices, agg_custom_stop, entry_rank)
+        close = self._close
+        for current_bar_int in range(len(self.idx)):
+            if current_bar_int > 0:
+                prev_bar = current_bar_int - 1
+                # value is still the previous close here, new positions are sized from it
+                for rolled in (self.avail_amount, self.value, self.weights):
+                    _roll_prev_value_np(rolled, current_bar_int, prev_bar)
 
-                self._execute_trades(current_bar_int)
+            self._execute_trades(current_bar_int)
 
-                self.value[current_bar_int] = (
-                    self.avail_amount[current_bar_int]
-                    + self._position_value(self.weights[current_bar_int], close[current_bar_int], self.entry_price)
-                )
+            self.value[current_bar_int] = (
+                self.avail_amount[current_bar_int]
+                + self._position_value(self.weights[current_bar_int], close[current_bar_int], self.entry_price)
+            )
 
-            self._generate_equity_curve()
-        except Exception as e:
-            logger.exception(f"Error in run_portfolio: {e}")
-            raise
+        self._generate_equity_curve()
 
     def _prepare_arrays(self, agg_trans_prices, agg_custom_stop, entry_rank):
         """
@@ -89,7 +85,7 @@ class Portfolio:
             # exits later in the bar, after entries at its open
             self._close_positions(current_bar_int, late=True)
         except Exception as e:
-            logger.exception(f"Error in _execute_trades for {self.idx[current_bar_int]}: {e}")
+            e.add_note(f"on bar {self.idx[current_bar_int]}")
             raise
 
     @staticmethod
