@@ -5,6 +5,8 @@ HIGH = "High"
 LOW = "Low"
 CLOSE = "Close"
 VOLUME = "Volume"
+# added to the prices before logic when the run has a universe
+IN_UNIVERSE = "InUniverse"
 SYMBOL = "Symbol"
 DATETIME = "DateTime"
 

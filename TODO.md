@@ -77,9 +77,10 @@ earlier items unblock or de-risk later ones.
       borrowed. Losses on open borrowed longs can't be spent, like losses on shorts
       (`Portfolio._open_losses`). Checked against MultiCharts run 15. No margin call yet, that
       belongs with the forced close in Tier 0.
-- [ ] **Universe selection / ranking**, needs a hook that sees all assets before `logic`
-      (the unused `preprocessing()` was deleted).
-      Ranking entries when cash is short is done (`cond.rank`).
+- [x] **Universe selection / ranking**: `universe()` scores each asset, `select()` picks the
+      members across all assets (top `universe_size` by default), and `logic` reads them in the
+      `C.IN_UNIVERSE` column. `result.universe` can be saved and given to the next run, which then
+      reads each asset once instead of twice. Ranking entries when cash is short is `cond.rank`.
 - [x] **Optimizer**: grid search in [Backtest/optimizer.py](Backtest/optimizer.py), checked against
       MultiCharts run 16.
   - [ ] Random search.

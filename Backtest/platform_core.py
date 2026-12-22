@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 # Core starts
 #############################################
 class Backtest():
+    # how many assets select() keeps on each date when universe() returns numbers: the highest
+    # scores. Must be set for numbers, it isn't used for booleans
+    universe_size = None
+
     def __init__(self, name="Test", real_time=False, settings=None):
         self.name = name
         self.settings = Settings() if settings is None else settings
@@ -44,8 +48,22 @@ class Backtest():
         """
         return conditions
 
-    def run(self, data):
-        """Runs the strategy over all assets of the reader and returns a BacktestResult."""
+    def run(self, data, universe=None):
+        """
+        Runs the strategy over all assets of the reader and returns a BacktestResult.
+        universe is a ready universe, such as result.universe of an earlier run or index members.
+        Without it the universe comes from the universe method, if the strategy has one.
+
+        A universe is a DataFrame:
+        - index:   dates (DatetimeIndex). A date it doesn't have makes no asset a member that day
+        - columns: one per asset, named as the reader names it ("AAPL", not "AAPL.csv"), the same
+                   as trade_list's Symbol. An asset it doesn't have is never a member
+        - values:  bool dtype, True for a member, no NaN
+        Extra dates and assets are ignored. Assets and bars it leaves out are logged as a warning.
+        Saved and read back as CSV:
+            result.universe.to_csv(path)
+            universe = pd.read_csv(path, index_col=0, parse_dates=True)
+        """
         logger.info(f"Running backtest '{self.name}'.")
         self._warn_same_bar_open()
         try:
@@ -54,12 +72,12 @@ class Backtest():
                 for name in data.data:
                     data.data[name] = prepare_data(data.data, name, runs_at, self.settings.use_complete_candles_only)
 
-            portfolio, trade_list = self._run_portfolio(data)
+            portfolio, trade_list, members = self._run_portfolio(data, universe)
             logger.info(f"Backtest '{self.name}' finished.")
         except Exception as e:
             logger.exception(e)
             raise
-        return BacktestResult(self.name, self.settings, trade_list, portfolio, runs_at)
+        return BacktestResult(self.name, self.settings, trade_list, portfolio, runs_at, members)
 
     def _warn_same_bar_open(self):
         """Warns about fills at the open of the signal bar, which can introduce look-ahead bias."""
@@ -77,10 +95,70 @@ class Backtest():
         """
         pass
 
-    def _run_portfolio(self, data):
-        """Processes every asset, then runs the portfolio. Returns the Portfolio and the trade list."""
+    def universe(self, data):
+        """
+        Optional. Scores one asset for the universe: a Series with the asset's dates, booleans or
+        numbers. select() then picks the members on each date from the scores of all assets, and
+        logic finds them in the C.IN_UNIVERSE column. Each asset is read once for this and once
+        for logic, so a universe given to run() is faster.
+
+        Booleans are the members as they are, e.g. close > SMA(50). With numbers the
+        universe_size highest are members. For the lowest, return the score negated:
+            return -(data[C.CLOSE] / data[C.CLOSE].shift(20))   # the ones that fell most
+        Scores may only use the bar's own data and earlier, as in logic.
+        """
+        return None
+
+    def select(self, scores):
+        """
+        Picks the universe from the scores of all assets (dates x assets). Boolean scores are the
+        members. With numbers the universe_size highest on each date are, ties by asset name.
+        A missing score is never a member. Returns booleans, dates x assets.
+        """
+        if (scores.dtypes == bool).all():
+            return scores
+        if self.universe_size is None:
+            raise ValueError("set universe_size to pick the highest scores, or return booleans from universe")
+        ranks = scores[sorted(scores.columns)].rank(axis=1, ascending=False, method="first")
+        return (ranks <= self.universe_size)[scores.columns]
+
+    def _members(self, data, universe):
+        """The run's universe, or None without one."""
+        if universe is None:
+            if type(self).universe is Backtest.universe:
+                return None
+            scores = self.engine.score(data)
+            if all(pd.api.types.is_bool_dtype(score) for score in scores.values()):
+                scores = pd.concat(scores, axis=1, sort=True).astype("boolean").fillna(False).astype(bool)
+            else:
+                scores = pd.concat(scores, axis=1, sort=True).astype(float)
+            universe = self.select(scores)
+        if not isinstance(universe, pd.DataFrame) or not (universe.dtypes == bool).all():
+            raise TypeError("the universe must be a DataFrame of booleans, dates x assets")
+        if not isinstance(universe.index, pd.DatetimeIndex):
+            raise TypeError("the universe must have dates as its index")
+        return universe
+
+    @staticmethod
+    def _warn_missing(members, close):
+        """Warns about assets and bars the universe doesn't cover. They are never members."""
+        missing_assets = close.columns.difference(members.columns)
+        traded = close.reindex(columns=members.columns.intersection(close.columns)).notna()
+        missing_bars = traded.loc[traded.index.difference(members.index)].to_numpy().sum()
+        if len(missing_assets) or missing_bars:
+            logger.warning(f"the universe leaves out {len(missing_assets)} assets and {missing_bars} bars "
+                           f"of others, so they are not members: {list(missing_assets)[:5]}")
+
+    def _run_portfolio(self, data, universe=None):
+        """
+        Processes every asset, then runs the portfolio. Returns the Portfolio, the trade list and
+        the universe (None without one).
+        """
         logger.info("Backtester started!")
-        results = self.engine.run(data) # get data for single assets
+        members = self._members(data, universe)
+        results = self.engine.run(data, members) # get data for single assets
+        if members is not None:
+            self._warn_missing(members, results["close"])
 
         trans_prices = AggTransPrice(
             buy_price=results["buy_price"], sell_price=results["sell_price"],
@@ -104,7 +182,7 @@ class Backtest():
             self.settings,
             results["close"].apply(pd.Series.last_valid_index),
         )
-        return portfolio, trade_list
+        return portfolio, trade_list, members
 
 if __name__ == "__main__":
     from Backtest.log import setup_log

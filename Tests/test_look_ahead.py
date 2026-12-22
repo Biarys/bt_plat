@@ -23,6 +23,7 @@ from Backtest import constants as C
 from Backtest.indicators import ATR
 from Backtest.settings import Settings
 from Tests import test_cash_limit
+from Tests import test_universe
 from Tests import test_portfolio_accounting as accounting
 
 CUTS = 8
@@ -144,6 +145,9 @@ class TestLookAhead(unittest.TestCase):
 
     def test_ranking_with_little_cash_next_open_fills(self):
         self.check(RankedWithStops, {**accounting.NEXT_OPEN_FILLS, "pct_invest": 0.4})
+
+    def test_universe_next_open_fills(self):
+        self.check(test_universe.TopMomentum, {**accounting.NEXT_OPEN_FILLS, "pct_invest": 0.4})
 
     def test_catches_a_strategy_that_uses_tomorrows_close(self):
         self.assert_caught(LooksAhead, accounting.CLOSE_FILLS)

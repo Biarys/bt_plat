@@ -27,12 +27,17 @@ class BacktestResult:
     - portfolio:  the Portfolio after the run: equity_curve, value, avail_amount (cash), fees,
                   weights (share counts per bar and asset) and close
     - runs_at:    when the run started
+    - universe:   the universe the run used (dates x assets, booleans), or None. Save it and give
+                  it to the next run, so the universe isn't worked out again:
+                  result.universe.to_csv(path), then
+                  strategy.run(reader, universe=pd.read_csv(path, index_col=0, parse_dates=True))
     """
     name: str
     settings: Settings
     trade_list: pd.DataFrame
     portfolio: Portfolio
     runs_at: datetime
+    universe: pd.DataFrame | None = None
 
     @cached_property
     def statistics(self):

@@ -33,6 +33,13 @@ def _aggregate_results(results):
     return joined
 
 
+def _member(members, name):
+    """The asset's universe column, None without a universe. An asset missing from it is never a member."""
+    if members is None:
+        return None
+    return members[name] if name in members.columns else pd.Series(False, index=pd.DatetimeIndex([]), dtype=bool)
+
+
 class Engine(ABC):
     """
     Result of run is to process data for individual assets and save them into common aggregate classes
@@ -42,11 +49,17 @@ class Engine(ABC):
         logger.info(f"{self.__class__.__name__} initialized from engine.")
 
     @abstractmethod
-    def run(self, data):
+    def run(self, data, members=None):
+        """members is the universe (dates x assets, booleans), or None"""
+        pass
+
+    @abstractmethod
+    def score(self, data):
+        """Returns {asset name: Series} from the strategy's universe method, one asset at a time."""
         pass
 
 class PandasEngine(Engine):
-    def run(self, data):
+    def run(self, data, members=None):
         """
         Runs the backtest logic over all assets in data and aggregates results.
         Returns a dictionary containing the aggregated metrics.
@@ -56,22 +69,47 @@ class PandasEngine(Engine):
         for name in data.keys:
             logger.info(f"Processing {name} with PandasEngine.")
             _current_asset_tuple = data.read_data(name)
-            res = PandasEngine._processing(_current_asset_tuple, self.bt.settings, self.bt.logic, self.bt.postprocessing, self.bt.custom_stop_size)
+            res = PandasEngine._processing(_current_asset_tuple, self.bt.settings, self.bt.logic, self.bt.postprocessing,
+                                           self.bt.custom_stop_size, _member(members, _current_asset_tuple[0]))
             results.append(res)
                 
         return _aggregate_results(results)
 
+    def score(self, data):
+        return dict(PandasEngine._score(data.read_data(name), self.bt.universe) for name in data.keys)
+
     @staticmethod
-    def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None): #for single asset
+    def _score(data, universe_func):
+        """Pure function: (name, score Series) of one asset. The score has the asset's dates."""
+        name, current_asset = data
+        try:
+            score = universe_func(current_asset)
+            if not isinstance(score, pd.Series):
+                raise TypeError(f"universe must return a Series, got {type(score).__name__}")
+            if not (pd.api.types.is_bool_dtype(score) or pd.api.types.is_numeric_dtype(score)):
+                raise TypeError(f"universe must return numbers or booleans, got {score.dtype}")
+            if not score.index.equals(current_asset.index):
+                raise ValueError("universe must return a Series with the asset's dates")
+            return name, score
+        except Exception as e:
+            e.add_note(f"while scoring {name} for the universe")
+            raise
+
+    @staticmethod
+    def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None, member=None): #for single asset
         """
         Pure function:
         Loop through files -> Generate signals -> Find transaction prices -> Match buys and sells
         Returns a SingleAssetResult containing all generated data for the asset.
+        member is the asset's universe column, added to its prices as C.IN_UNIVERSE before logic.
         """
         name = data[0]
         current_asset = data[1]
         logger.debug(f"Generating signals for {name}.")
         try:
+            if member is not None:
+                current_asset = current_asset.assign(
+                    **{C.IN_UNIVERSE: member.reindex(current_asset.index, fill_value=False).astype(bool)})
             # 1. Run pure strategy logic
             local_cond = Cond()
             logic_func(current_asset, local_cond)
@@ -113,7 +151,7 @@ class PandasEngine(Engine):
             raise
 
 class SparkEngine(Engine):
-    def run(self, data):
+    def run(self, data, members=None):
         """
         Runs the backtest logic over all assets in data using PySpark.
         Distributes data using RDDs to reuse the pure `_processing` function.
@@ -148,6 +186,7 @@ class SparkEngine(Engine):
                 logic_func,
                 postprocessing_func,
                 custom_size,
+                _member(members, _current_asset_tuple[0]),
             )
             
         # Execute on cluster
@@ -155,3 +194,10 @@ class SparkEngine(Engine):
             
         logger.info("Aggregating Spark results on driver.")
         return _aggregate_results(results)
+
+    def score(self, data):
+        from pyspark.sql import SparkSession
+
+        sc = SparkSession.builder.appName(f"BacktestEngine_{self.bt.name}").getOrCreate().sparkContext
+        universe_func = self.bt.universe
+        return dict(sc.parallelize(data.keys).map(lambda name: PandasEngine._score(data.read_data(name), universe_func)).collect())

@@ -57,7 +57,7 @@ uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
 
 ### Backtest pipeline
 
-`Backtest.run(reader)` -> `_run_portfolio` -> `engine.run` -> per-asset `_processing` ->
+`Backtest.run(reader)` -> `_run_portfolio` -> (universe) -> `engine.run` -> per-asset `_processing` ->
 aggregate -> `Portfolio` -> `build_trade_list` -> `BacktestResult`.
 
 1. **Read** ([Backtest/data_reader.py](Backtest/data_reader.py)) - `ReaderFactory` picks a
@@ -91,7 +91,7 @@ aggregate -> `Portfolio` -> `build_trade_list` -> `BacktestResult`.
    to portfolio weights and produces the final per-trade P&L DataFrame.
 7. **Result** ([Backtest/results.py](Backtest/results.py)) - `run()` returns a frozen
    `BacktestResult` with `name`, `settings`, `trade_list`, `portfolio` (`equity_curve`, `value`,
-   `avail_amount`, `fees`, `weights`, `close`) and `runs_at`. The strategy keeps no run state, so
+   `avail_amount`, `fees`, `weights`, `close`), `runs_at` and `universe`. The strategy keeps no run state, so
    running it again gives a new result and leaves the old one as it was.
 8. **Statistics** ([Backtest/statistics.py](Backtest/statistics.py)) - `result.statistics` is
    calculated from the trade list and the equity curve when first used: `summary` (All, Long,
@@ -124,6 +124,19 @@ same way: it fills when price reaches it in favor of the position, at the target
 the bar opens past it. If a bar reaches a stop and a target and opens past neither, the stop fills.
 An entry and its own exit on one bar are a trade if the entry fills at the open and the exit later;
 otherwise the exit cancels the entry.
+**Universe** (optional): `universe(self, current_asset)` returns a numeric or boolean Series
+with the asset's dates. `run()` scores every asset with it first (`engine.score`, one read per
+asset), then `select(scores)` picks the members on each date from all assets: boolean scores are
+the members, numbers keep the `universe_size` (class attribute) highest, ties by name; for the
+lowest, return the score negated. Each
+asset's column is added to its prices as `C.IN_UNIVERSE` before `logic`, which decides what it
+means, e.g. `cond.buy = cross & member`, `cond.sell = cross_down | ~member`. `result.universe`
+holds the frame used; `run(reader, universe=frame)` takes a saved one or index members and skips
+the scoring. The frame has dates as its index (DatetimeIndex), one column per asset named as the
+reader names it (`"AAPL"`, the trade list's Symbol) and `bool` values with no NaN. Assets or bars
+it lacks are not members, with a warning. Save with `result.universe.to_csv(path)`, read with
+`pd.read_csv(path, index_col=0, parse_dates=True)` (parquet needs `pyarrow`, not installed).
+
 `cond.rank` (optional numeric Series, highest first) decides which entries get cash first when
 several assets enter on one bar; an entry that costs more than the cash left is skipped. Long-only and short-only are both fine - `Cond._combine()` fills
 missing legs with `False`.

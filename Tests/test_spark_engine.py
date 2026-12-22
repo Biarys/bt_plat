@@ -18,6 +18,7 @@ from Backtest.data_reader import ReaderFactory
 from Backtest.indicators import ATR
 from Backtest.settings import Settings
 from Tests import test_cash_limit
+from Tests import test_universe
 from Tests import test_portfolio_accounting as accounting
 
 
@@ -74,6 +75,9 @@ class TestSparkMatchesPandas(unittest.TestCase):
 
     def test_ranking_when_cash_runs_out(self):
         self.check(test_cash_limit.ByMomentum, {**accounting.NEXT_OPEN_FILLS, "pct_invest": 0.4})
+
+    def test_universe(self):
+        self.check(test_universe.TopMomentum, {**accounting.NEXT_OPEN_FILLS, "pct_invest": 0.4})
 
     def test_custom_position_size(self):
         self.check(CustomSize, {"position_size_type": "custom"})
