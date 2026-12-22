@@ -49,7 +49,7 @@ For run 9 put the stocks in alphabetical order in Portfolio Trader. The script l
 
 ## 1. Current features
 
-All 13 are exported and compared in `test_multicharts.py`. A tick means they match.
+All 14 are exported and compared in `test_multicharts.py`. A tick means they match.
 
 - [x] **1. Close fills.** SMA cross, filled at the close of the signal bar.
       Checks signals, reversals and the trade still open at the end.
@@ -79,6 +79,10 @@ All 13 are exported and compared in `test_multicharts.py`. A tick means they mat
       Compared only for trades entered before 2024-08-12 (13a) and 2024-08-16 (13b): after that cash
       runs short and MultiCharts makes some trades smaller. MultiCharts keeps the prices and takes
       slippage off the profit, while we fill 5 cents worse, so the prices are compared with that added.
+- [x] **17. Take profit.** Run 3 on all six stocks plus a profit target at the close of the signal
+      bar plus 3 x ATR (minus for shorts). Made with `tests4.txt`, so the first bar of each file is
+      dropped. Compared until 2025-11-13, when MultiCharts opens a DY trade that we skip because
+      the cash doesn't cover it.
 
 ## 2. Future features
 
@@ -100,8 +104,6 @@ every trade.
 - [x] **16. Optimizer.** Exported for AAPL: run 2 with SMA 5, 10, 15 against 20, 25, 30.
       `optimizer_16_AAPL.csv` has one row per pair instead of trades. Its net profit and number of trades
       leave out the trade still open at the end.
-- [x] **17. Take profit.** Exported. Run 3 plus a profit target at the close of the signal bar plus
-      3 x ATR (minus for shorts).
 - [ ] **18. Forex or intraday.** Run 2 on one currency pair with fractional sizes. Needs a new data
       file, which has to be imported into both programs.
 - [x] **19. Account runs out.** Exported for DY. One short with 100% of equity, never closed.

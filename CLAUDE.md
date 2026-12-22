@@ -103,6 +103,9 @@ fixed or trailing stop. Stops are evaluated later, in `generate_trade_signals`, 
 depend on when the position was opened; they do not change `cond.sell` / `cond.cover`. A stop
 fills on the bar that reaches it, at the stop price or at the open if the bar opens past it;
 `sell_on`/`cover_on` and the exit delays don't apply to stops.
+`apply_target(C.BUY | C.SHORT, current_asset, target_length)` registers a fixed profit target the
+same way: it fills when price reaches it in favor of the position, at the target or at the open if
+the bar opens past it. If a bar reaches a stop and a target and opens past neither, the stop fills.
 An entry and its own exit on one bar are a trade if the entry fills at the open and the exit later;
 otherwise the exit cancels the entry.
 `cond.rank` (optional numeric Series, highest first) decides which entries get cash first when

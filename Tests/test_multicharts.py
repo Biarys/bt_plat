@@ -42,8 +42,8 @@ def percent(size):
 
 
 class Cross(bt.Backtest):
-    """SMA(5) and SMA(25) cross, long and short. Stops are in ATRs."""
-    fixed = trail = None
+    """SMA(5) and SMA(25) cross, long and short. Stops and targets are in ATRs."""
+    fixed = trail = target = None
 
     def logic(self, current_asset, cond):
         fast, slow = SMA(current_asset, C.CLOSE, 5)(), SMA(current_asset, C.CLOSE, 25)()
@@ -54,6 +54,10 @@ class Cross(bt.Backtest):
                 atr = ATR(current_asset, 10)()
                 cond.apply_stop(C.BUY, current_asset, size * atr, trail=trail)
                 cond.apply_stop(C.SHORT, current_asset, size * atr, trail=trail)
+        if self.target:
+            atr = ATR(current_asset, 10)()
+            cond.apply_target(C.BUY, current_asset, self.target * atr)
+            cond.apply_target(C.SHORT, current_asset, self.target * atr)
 
 
 class FixedStop(Cross):
@@ -66,6 +70,10 @@ class TrailingStop(Cross):
 
 class TwoStops(Cross):
     fixed, trail = 2, 3
+
+
+class StopAndTarget(Cross):
+    fixed, target = 2, 3
 
 
 class LongOnly(bt.Backtest):
@@ -106,11 +114,16 @@ RUNS = {
     12: (TwoStops, {**AT_NEXT_OPEN, **TEN_SHARES}, False),
     "13a": (Cross, {**AT_NEXT_OPEN, **TEN_SHARES, "slippage": 0.05}, False),
     "13b": (FixedStop, {**AT_NEXT_OPEN, **TEN_SHARES, "slippage": 0.05}, False),
+    17: (StopAndTarget, {**AT_NEXT_OPEN, **TEN_SHARES}, True),
 }
+# runs made with tests4.txt, which makes MultiCharts skip the first bar of each file
+SKIP_FIRST_BAR = {17}
 
 
-def load_prices(stock):
+def load_prices(stock, skip_first_bar=False):
     data = pd.read_csv(os.path.join(FOLDER, "data", stock + ".csv"), index_col="Date", parse_dates=True)
+    if skip_first_bar:
+        data = data.iloc[1:]
     prices = [C.OPEN, C.HIGH, C.LOW, C.CLOSE]
     # half a cent rounds up, the small number is for halves that floats store slightly too low
     data[prices] = np.floor(data[prices] * 100 + 0.5 + 1e-7) / 100
@@ -124,7 +137,7 @@ def run_backtest(run, stocks):
     for key, value in {**DEFAULTS, "backtest_engine": "pandas", **settings}.items():
         setattr(Settings, key, value)
     result = strategy("multicharts")
-    result.run(ReaderFactory("at", {stock: load_prices(stock) for stock in stocks}))
+    result.run(ReaderFactory("at", {stock: load_prices(stock, run in SKIP_FIRST_BAR) for stock in stocks}))
     trades = result.trade_list
     trades = trades[trades["Weight"] > 0]
     return pd.DataFrame({
@@ -227,6 +240,11 @@ class TestMultiCharts(unittest.TestCase):
 
     def test_13b_slippage_with_stop(self):
         self.compare("13b", price_error=0.0100001, until="2024-08-16", slippage=0.05)
+
+    # MultiCharts rounds stops and targets to the cent. On 2025-11-13 it opens a DY trade that
+    # we skip, because the cash doesn't cover it
+    def test_17_stop_and_target(self):
+        self.compare(17, price_error=0.0100001, until="2025-11-13")
 
 
 if __name__ == "__main__":

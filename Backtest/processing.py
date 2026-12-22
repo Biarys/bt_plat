@@ -25,7 +25,8 @@ def _merge_signals(cond, out, rep, col_name):
 @dataclass
 class BarExit:
     """
-    An exit found by walking the bars: closed by a stop, or by a rule on the bar it was opened on.
+    An exit found by walking the bars: closed by a stop or a target, or by a rule on the bar it
+    was opened on.
     Holds the bar number, the fill price and whether it is a late exit.
     """
     side: str
@@ -35,7 +36,7 @@ class BarExit:
     late: bool
     # the position was also opened on this bar
     same_bar: bool
-    # closed by a stop, not by a rule
+    # closed by a stop or a target, not by a rule
     stop: bool
 
 def _exits_after_entry():
@@ -49,11 +50,12 @@ def _walk_bars(rep, buy, sell, short, cover):
     to the signals.
 
     Where a stop sits depends on when the position was opened, and the next position depends on
-    when the stop closed this one, so the bars are walked in order.
+    when the stop closed this one, so the bars are walked in order. Targets work the same way.
 
     A stop works like an order waiting at the broker: it fills on the bar that reaches it, at the
-    stop price, or at the open if the bar opens past it. Settings.sell_on/cover_on and the exit
-    delays don't apply to it.
+    stop price, or at the open if the bar opens past it. A target fills the same way when price
+    reaches it in favor of the position. If a bar reaches both and doesn't open past either, the
+    stop is taken to come first. Settings.sell_on/cover_on and the exit delays don't apply.
 
     An entry and a rule exit of the same side on one bar are a trade if the entry fills first and
     the side isn't open yet. Otherwise the exit cancels the entry.
@@ -77,16 +79,31 @@ def _walk_bars(rep, buy, sell, short, cover):
     enters_at_open = C.OPEN in entry_on.values()
     stops = {side: [(level.to_numpy(), trail) for s, level, trail in rep.stops if s == side]
              for side in (C.BUY, C.SHORT)}
+    targets = {side: [level.to_numpy() for s, level in rep.targets if s == side]
+               for side in (C.BUY, C.SHORT)}
 
     def stop_fill(side, i):
-        """Fill price if bar i reaches a stop, else None. The closest stop is reached first."""
+        """
+        Fill price if bar i reaches a stop or a target, else None. The closest one is reached
+        first. A bar that opens past a target fills there, otherwise a stop goes before a target.
+        """
         if side == C.BUY:
+            reached = [level for level in goals if high[i] >= level]
+            if reached and open_[i] >= min(reached):
+                return open_[i]
             hit = [level for level in levels if low[i] <= level]
-            return min(open_[i], max(hit)) if hit else None
+            if hit:
+                return min(open_[i], max(hit))
+            return min(reached) if reached else None
+        reached = [level for level in goals if low[i] <= level]
+        if reached and open_[i] <= max(reached):
+            return open_[i]
         hit = [level for level in levels if high[i] >= level]
-        return max(open_[i], min(hit)) if hit else None
+        if hit:
+            return max(open_[i], min(hit))
+        return max(reached) if reached else None
 
-    held, levels, bar_exits = None, [], []
+    held, levels, goals, bar_exits = None, [], [], []
     for i in range(len(rep.data)):
         enter = [side for side in (C.BUY, C.SHORT) if entries[side][i] and
                  (not exits[side][i] or (exits_after_entry[side] and side != held))]
@@ -112,6 +129,7 @@ def _walk_bars(rep, buy, sell, short, cover):
             held = enter[0]
             # the stop is set from the bar that gave the signal, not from the fill bar
             levels = [level[i - entry_delay[held]] for level, _ in stops[held]]
+            goals = [level[i - entry_delay[held]] for level in targets[held]]
             price = None
             # filled at the open after the signal, so the rest of this bar can already hit the stop
             if entry_on[held] == C.OPEN and entry_delay[held] > 0:
@@ -165,7 +183,7 @@ def generate_trade_signals(rep):
     exits_after_entry = _exits_after_entry()
     same_bar_trades = ((exits_after_entry[C.BUY] and (buy & sell).any())
                        or (exits_after_entry[C.SHORT] and (short & cover).any()))
-    if rep.stops or same_bar_trades:
+    if rep.stops or rep.targets or same_bar_trades:
         (buy, sell, short, cover), bar_exits = _walk_bars(rep, buy, sell, short, cover)
     # an entry cancelled by its own exit on the same bar must not close the other side
     buy = buy & ~sell
@@ -418,6 +436,7 @@ class Repeater:
     name: str = ""
     all_cond: pd.DataFrame = field(default_factory=pd.DataFrame)
     stops: list = field(default_factory=list)
+    targets: list = field(default_factory=list)
 
 @dataclass
 class Cond:
@@ -434,6 +453,7 @@ class Cond:
     cover: pd.DataFrame = field(default_factory=pd.DataFrame)
     all_: pd.DataFrame = field(default_factory=pd.DataFrame)
     stops: list = field(default_factory=list)
+    targets: list = field(default_factory=list)
     rank: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
 
     def apply_stop(self, buy_or_short, current_asset, stop_length, trail=False):
@@ -467,6 +487,35 @@ class Cond:
             raise ValueError(f"buy_or_short must be {C.BUY!r} or {C.SHORT!r}, got {buy_or_short!r}")
 
         self.stops.append((buy_or_short, level, trail))
+
+    def apply_target(self, buy_or_short, current_asset, target_length):
+        """
+        Exits a position when price moves in its favor by target_length.
+
+        The target is set at the close of the entry signal bar, plus target_length for longs and
+        minus target_length for shorts, and stays there. It is hit when a later High (Low for
+        shorts) reaches it, also on the entry bar if the entry fills at the open. The exit fills
+        on that bar at the target, or at the open if the bar opens past it. If the bar also
+        reaches a stop and opens past neither, the stop fills. Settings.sell_on/cover_on and the
+        exit delays don't apply. Can be called more than once.
+
+        Inputs:
+            - buy_or_short: C.BUY or C.SHORT
+            - target_length: distance in price, a number or a Series with a value per bar
+        """
+        if buy_or_short == C.BUY:
+            level = current_asset[C.CLOSE] + target_length
+            # the target can be the only exit
+            if self.sell.empty:
+                self.sell = pd.Series(False, index=current_asset.index)
+        elif buy_or_short == C.SHORT:
+            level = current_asset[C.CLOSE] - target_length
+            if self.cover.empty:
+                self.cover = pd.Series(False, index=current_asset.index)
+        else:
+            raise ValueError(f"buy_or_short must be {C.BUY!r} or {C.SHORT!r}, got {buy_or_short!r}")
+
+        self.targets.append((buy_or_short, level))
 
     def _combine(self):
         conds = [self.buy, self.sell, self.short, self.cover]
