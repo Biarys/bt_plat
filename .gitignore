@@ -9,4 +9,6 @@ __pycache__
 /other
 main_run.py
 .venv
-*.log/runs
+*.log
+/runs
+/LOGS
