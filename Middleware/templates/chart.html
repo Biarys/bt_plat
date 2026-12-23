@@ -9,6 +9,9 @@
     #chart { height: 80vh; min-height: 560px; }
     #statistics td, #statistics th { padding: 0.15rem 0.75rem; text-align: right; }
     #statistics td:first-child, #statistics th:first-child { text-align: left; }
+    #runs-box { max-height: 20rem; overflow-y: auto; }
+    #runs tbody tr { cursor: pointer; }
+    #runs td, #runs th { padding: 0.15rem 0.75rem; }
     #options .form-group { margin-right: 1rem; }
     #options label { font-size: 0.8rem; margin-bottom: 0; }
     #options input[type=number], #options select { width: 8rem; }
@@ -31,6 +34,15 @@
         <summary>Params and settings <small class="text-muted">(changed values only are sent)</small></summary>
         <div class="d-flex flex-wrap mt-2" id="params"></div>
         <div class="d-flex flex-wrap" id="settings"></div>
+    </details>
+    <details id="past-runs" class="mb-2">
+        <summary>Past runs <small id="runs-status" class="text-muted"></small></summary>
+        <div id="runs-box" class="mt-2">
+            <table id="runs" class="table table-sm table-hover small w-auto mb-0">
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+        </div>
     </details>
     <div id="hover" class="small text-muted mb-1">&nbsp;</div>
     <div id="chart"></div>
@@ -267,6 +279,84 @@
         statisticsTable.hidden = true;
     }
 
+    const runsTable = document.getElementById("runs");
+    const runsStatus = document.getElementById("runs-status");
+    let runsShown = null, runsTimer = null, runsRequest = 0;
+
+    const cell = (text, tag = "td") => Object.assign(document.createElement(tag), { textContent: text });
+
+    function markCurrentRun() {
+        for (const row of runsTable.tBodies[0].rows) row.classList.toggle("table-active", row.dataset.id === runId);
+    }
+
+    function runRow(run, names) {
+        const tr = document.createElement("tr");
+        tr.dataset.id = run.id;
+        // a button, so the keyboard can open a run too. Its click reaches the row
+        const open = Object.assign(document.createElement("button"),
+            { type: "button", className: "btn btn-link btn-sm p-0", textContent: run.created.replace("T", " ") });
+        const first = document.createElement("td");
+        first.append(open);
+        const state = cell(run.state);
+        if (run.state === "failed") state.className = "text-danger";
+        state.title = run.error || "";
+        const changed = Object.entries({ ...run.params, ...run.settings }).map(([name, value]) => `${name}=${value}`);
+        tr.append(first, cell(run.strategy || "(not listed)"), cell(changed.join(", ") || "defaults"), state);
+        for (const name of names) {
+            const { value, unit } = run.statistics?.find(statistic => statistic.name === name) || {};
+            const td = cell(formatStatistic(value, unit));
+            td.className = "text-right" + (value === "-inf" || value < 0 ? " text-danger" : "");
+            tr.append(td);
+        }
+        tr.addEventListener("click", () => openRun(run.id));
+        return tr;
+    }
+
+    // lists the runs, and again every 2 seconds while one is queued or running
+    async function showRuns() {
+        clearTimeout(runsTimer);
+        const request = ++runsRequest;
+        try {
+            const runs = await getJson("/api/runs");
+            if (request !== runsRequest) return;   // a newer request is on its way
+            // unchanged rows are left alone, or a click could land on a row being replaced
+            const text = JSON.stringify(runs);
+            if (text !== runsShown) {
+                runsShown = text;
+                const names = (runs.find(run => run.statistics)?.statistics || []).map(statistic => statistic.name);
+                const head = document.createElement("tr");
+                for (const name of ["Created", "Strategy", "Changed values", "State", ...names]) head.append(cell(name, "th"));
+                runsTable.tHead.replaceChildren(head);
+                runsTable.tBodies[0].replaceChildren(...runs.map(run => runRow(run, names)));
+            }
+            markCurrentRun();
+            runsStatus.textContent = `(${runs.length})`;
+            if (runs.some(run => run.state === "queued" || run.state === "running")) runsTimer = setTimeout(showRuns, 2000);
+        } catch (error) {
+            if (request === runsRequest) runsStatus.textContent = `could not load: ${error.message}`;
+        }
+    }
+
+    // shows a saved run: its strategy and values in the form, then its results
+    async function openRun(id) {
+        runId = id;
+        runDone = false;
+        try {
+            const run = await getJson(`/api/runs/${id}`);
+            if (runId !== id) return;   // another run was opened meanwhile
+            if (run.strategy) {
+                strategySelect.value = run.strategy;
+                // makes the params again, so ones the run didn't change go back to their defaults
+                await showParams(run.strategy);
+                if (runId !== id) return;
+            }
+            fillForm(run.params, run.settings);
+            await follow(id);
+        } catch (error) {
+            if (runId === id) runStatus.textContent = `Could not load run ${id}: ${error.message}`;
+        }
+    }
+
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
     // waits for the run to finish, then draws its trades
@@ -276,12 +366,14 @@
         keepInUrl();
         markers.setMarkers([]);
         clearRunResult();
+        showRuns();
         while (true) {
             const run = await getJson(`/api/runs/${id}`);
             if (runId !== id) return;   // another run was started meanwhile
             if (run.state === "failed") {
                 runStatus.textContent = `Run ${id} failed`;
                 runStatus.title = run.error || "";
+                showRuns();
                 return;
             }
             if (run.state === "done") {
@@ -291,6 +383,7 @@
                 runStatus.textContent = `Run ${id}: net profit ${money(all["Net profit"])}, ` +
                     `${count} trades on ${select.value}`;
                 runStatus.title = "";
+                showRuns();
                 return;
             }
             runStatus.textContent = `Run ${id} is ${run.state}...`;
@@ -359,13 +452,9 @@
         strategySelect.addEventListener("change", () => showParams(strategySelect.value));
         runButton.addEventListener("click", startRun);
 
-        // a run in the URL: show its strategy and values in the form, then its trades
-        let run = null;
-        if (runId) run = await getJson(`/api/runs/${runId}`).catch(() => null);
-        if (run && run.strategy) strategySelect.value = run.strategy;
+        showRuns();
         if (strategySelect.value) await showParams(strategySelect.value);
-        if (run) fillForm(run.params, run.settings);
-        if (runId) follow(runId).catch(error => { runStatus.textContent = `Could not load run ${runId}: ${error.message}`; });
+        if (runId) await openRun(runId);
     }
 
     start().catch(error => { status.textContent = `Could not load the symbols: ${error.message}`; });

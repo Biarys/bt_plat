@@ -239,6 +239,31 @@ class TestChartPage(unittest.TestCase):
         self.assertEqual(self.page.locator("#param-slow").input_value(), "25")
         self.assertEqual(self.page.locator("#setting-buy_on").input_value(), "Open")
 
+    def test_opening_a_past_run(self):
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "SMA long")
+        self.page.click("#options summary")
+        self.page.fill("#param-fast", "12")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "net profit")
+        new_id = self.query()["run"]
+        self.page.click("#past-runs summary")
+        new_row = self.page.locator(f'#runs tr[data-id="{new_id}"]')
+        new_row.wait_for()
+        self.assertIn("fast=12", new_row.text_content())
+        self.assertIn("done", new_row.text_content())
+
+        # the older run: its results, and the form back to its values
+        old_row = self.page.locator(f'#runs tr[data-id="{self.run_id}"]')
+        old_row.locator("button").click()
+        self.wait_for_text("#run-status", f"{self.run_id}: net profit")
+        self.assertEqual(self.query(), {"symbol": "AAPL", "run": self.run_id})
+        self.assertEqual(self.page.locator("#param-fast").input_value(), "5")
+        self.assertEqual(self.page.evaluate("markers.markers().length"), self.marker_count("AAPL", self.run_id))
+        self.page.wait_for_function("id => document.querySelector('#runs tr.table-active')?.dataset.id === id",
+                                    arg=self.run_id)
+        self.assertEqual(self.page.locator("#runs tr.table-active").count(), 1)
+
     def test_a_bad_value_is_not_sent(self):
         self.open("/chart?symbol=AAPL")
         self.page.select_option("#strategy", "SMA long")

@@ -75,7 +75,8 @@ gives the status and statistics, `/trades?symbol=`, `/equity` and `/statistics` 
 from `UNITS` in [Backtest/statistics.py](Backtest/statistics.py), which a new statistic needs) the
 rest. The chart adds equity and benchmark (log scale) and drawdown panes and a statistics table. Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
 State is on disk so every server process sees it; on start, runs left queued or running are
-marked failed. `/chart?symbol=&run=` draws a run's trades as markers.
+marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
+changed settings and a few statistics, shown under "Past runs", where a click opens a run.
 The web app is a local, one-user interface to the backtester, so the page should in time offer
 whatever the Python API does. The chart's form lists `/api/settings` (Settings fields; not yet
 `backtest_engine`, `use_complete_candles_only` and `custom` sizing) and `/api/strategies/<name>` params, and sends only

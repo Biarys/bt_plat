@@ -122,7 +122,9 @@ earlier items unblock or de-risk later ones.
       `/api/strategies/<name>`. A run in the URL fills it with that run's values.
 - [x] **Equity pane and statistics table**: equity with the benchmark on a log scale, drawdown %,
       and the summary statistics under the chart.
-- [ ] **More of the API**: a list of past runs, optimizer runs through the run service,
+- [x] **List of past runs** on the chart page, from `/api/runs`: strategy, changed values, state
+      and a few statistics. Clicking one opens it.
+- [ ] **More of the API**: optimizer runs through the run service,
       `/ws/stream`
       for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the

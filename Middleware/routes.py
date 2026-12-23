@@ -190,9 +190,33 @@ def submit_run():
     return jsonify(id=run_id), 202
 
 
+# the statistics shown for each run in the list of runs, from the summary's All column
+_LISTED_STATISTICS = ("Net profit", "CAGR", "Max drawdown pct", "Sharpe", "Trades")
+
+
 @app.route("/api/runs")
 def list_runs():
-    return jsonify(_runs().list_runs())
+    """
+    Every run, newest first: [{id, state, created, started, finished, error, strategy, params,
+    settings, statistics}]. Unlike /api/runs/<id>, settings has only the values that differ from
+    the defaults, and statistics only a few of All's: [{name, value, unit}], null until the run is
+    done.
+    """
+    service = _runs()
+    defaults = dataclasses.asdict(Settings())
+    runs = []
+    for run in service.list_runs():
+        spec = service.spec(run["id"])
+        settings = {name: value for name, value in spec["settings"].items()
+                    if name not in defaults or value != defaults[name]}
+        statistics = None
+        if run["state"] == "done":
+            summary = service.statistics(run["id"])["All"]
+            statistics = [{"name": name, "value": summary.get(name), "unit": UNITS[name]}
+                          for name in _LISTED_STATISTICS]
+        runs.append({**run, "strategy": _strategy_name(spec["strategy"]), "params": spec["params"],
+                     "settings": settings, "statistics": statistics})
+    return jsonify(runs)
 
 
 @app.route("/api/runs/<run_id>")

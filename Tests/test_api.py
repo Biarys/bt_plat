@@ -84,6 +84,17 @@ class TestApi(unittest.TestCase):
         self.assertIn("Net profit", run["statistics"]["All"])
         self.assertIn(self.run_id, [listed["id"] for listed in self.get("/api/runs")])
 
+    def test_the_list_of_runs(self):
+        listed = next(run for run in self.get("/api/runs") if run["id"] == self.run_id)
+        self.assertEqual((listed["strategy"], listed["params"]), ("SMA long", {}))
+        # only the settings that were changed
+        self.assertEqual(listed["settings"], {name: value for name, value in {"buy_on": "Open", "buy_delay": 1}.items()
+                                              if value != getattr(Settings(), name)})
+        summary = self.result.statistics.summary["All"]
+        for statistic in listed["statistics"]:
+            self.assertAlmostEqual(statistic["value"], summary[statistic["name"]], msg=statistic["name"])
+        self.assertEqual((listed["statistics"][0]["name"], listed["statistics"][0]["unit"]), ("Net profit", "money"))
+
     def test_trades_of_a_symbol_are_the_trade_list(self):
         trades = pd.DataFrame(self.get(f"/api/runs/{self.run_id}/trades?symbol=AAPL"))
         expected = self.expected[(self.expected[C.SYMBOL] == "AAPL") & (self.expected[C.WEIGHT] > 0)]
