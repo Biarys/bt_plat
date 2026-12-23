@@ -1,46 +1,77 @@
-{% extends "base.html" %} 
+{% extends "base.html" %}
 {% block meta %}
-<!-- jQuery -->
-<script src="https://code.jquery.com/jquery-3.1.1.js"></script>
-<!-- High charts -->
-<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
-{% endblock %} 
+<title>Charts</title>
+<!-- TradingView Lightweight Charts, Apache-2.0. Pinned, so a new release can't change the page -->
+<script src="https://unpkg.com/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js"
+        integrity="sha384-oqMcaI4Wk8y8LxBb5ZeIshGgv++WObZxJFlX2Q4YR6G15wDLNptTLuNelkiGmQzX"
+        crossorigin="anonymous"></script>
+<style>
+    #chart { height: 70vh; min-height: 400px; }
+</style>
+{% endblock %}
 {% block content %}
-<h1>Charts</h1>
 <div class="container-fluid">
-    <div class="row">
-        <div class="col-md-10 offset-md-1" id="chart">
-        </div>
+    <div class="form-inline my-2">
+        <label for="symbol" class="mr-2">Symbol</label>
+        <select id="symbol" class="form-control"></select>
+        <span id="status" class="ml-3 text-muted"></span>
     </div>
+    <div id="chart"></div>
+    <p class="small text-muted mt-2">
+        Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
+        Copyright (c) 2025 TradingView, Inc.
+    </p>
 </div>
-<script type="text/javascript">
-            const chart = LightweightCharts.createChart("chart", { width: 1200, height: 300 });
-            const lineSeries = chart.addLineSeries({priceScaleId: 'left',
-                                                    title: 'Series title example',
-                                                    scaleMargins: {
-                                                        top: 0.5,
-                                                        bottom: 0.6,
-                                                    }},);
-            lineSeries.setData([
-                { time: '2019-04-11', value: 80.01 },
-                { time: '2019-04-12', value: 96.63 },
-                { time: '2019-04-13', value: 76.64 },
-                { time: '2019-04-14', value: 81.89 },
-                { time: '2019-04-15', value: 74.43 },
-                { time: '2019-04-16', value: 80.01 },
-                { time: '2019-04-17', value: 96.63 },
-                { time: '2019-04-18', value: 76.64 },
-                { time: '2019-04-19', value: 81.89 },
-                { time: '2019-04-20', value: 74.43 },
-                { time: '2019-04-21 00:00:00', value: 74.43 },
-                { time: '2019-04-22', value: 74.43 },
-                { time: '2019-04-23', value: 74.43 },
-                { time: '2019-04-24', value: 74.43 },
-                { time: '2019-04-25', value: 74.43 },
-                { time: '2019-04-26', value: 74.43 },
-                { time: '2019-04-27', value: 74.43 },
-                { time: '2019-04-28', value: 74.43 },
-                { time: '2019-04-29', value: 100.43 },
-            ]);
+<script>
+    const UP = "#26a69a", DOWN = "#ef5350";
+    const chart = LightweightCharts.createChart(document.getElementById("chart"), {
+        autoSize: true,
+        timeScale: { borderVisible: false },
+        rightPriceScale: { borderVisible: false },
+    });
+    const candles = chart.addSeries(LightweightCharts.CandlestickSeries, {
+        upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN,
+    }, 0);
+    const volume = chart.addSeries(LightweightCharts.HistogramSeries, { priceFormat: { type: "volume" } }, 1);
+    chart.panes()[1].setHeight(120);
+
+    const select = document.getElementById("symbol");
+    const status = document.getElementById("status");
+
+    async function getJson(url) {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`${url}: ${response.status}`);
+        return response.json();
+    }
+
+    async function show(symbol) {
+        status.textContent = "Loading...";
+        try {
+            const bars = await getJson(`/api/bars/${encodeURIComponent(symbol)}`);
+            candles.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
+            volume.setData(bars.filter(bar => "volume" in bar).map(bar => ({
+                time: bar.time,
+                value: bar.volume,
+                color: (bar.close >= bar.open ? UP : DOWN) + "80",
+            })));
+            chart.timeScale().fitContent();
+            history.replaceState(null, "", `?symbol=${encodeURIComponent(symbol)}`);
+            status.textContent = `${bars.length} bars`;
+        } catch (error) {
+            status.textContent = `Could not load ${symbol}: ${error.message}`;
+        }
+    }
+
+    async function start() {
+        const symbols = await getJson("/api/symbols");
+        for (const symbol of symbols) select.add(new Option(symbol, symbol));
+        const wanted = new URLSearchParams(location.search).get("symbol");
+        if (symbols.includes(wanted)) select.value = wanted;
+        select.addEventListener("change", () => show(select.value));
+        if (symbols.length) show(select.value);
+        else status.textContent = "No symbols in the data folder";
+    }
+
+    start().catch(error => { status.textContent = `Could not load the symbols: ${error.message}`; });
 </script>
 {% endblock %}

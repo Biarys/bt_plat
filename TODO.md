@@ -97,11 +97,12 @@ earlier items unblock or de-risk later ones.
 
 ## Charting feature
 
-- [ ] **Delete vendored Highcharts** ([GLOBAL/highcharts/](GLOBAL/highcharts/)) - Highstock
-      6.1.1, proprietary/non-commercial license, currently committed to the repo. The two
-      existing prototypes ([Middleware/templates/chart.html](Middleware/templates/chart.html),
-      [GLOBAL/tradingview/index.html](GLOBAL/tradingview/index.html)) already use TradingView
-      Lightweight Charts from CDN (Apache-2.0) instead - nothing is lost by removing it.
+- [x] **Delete vendored Highcharts**: removed with its demo page `GLOBAL/test.html`. Still in
+      git history.
+- [x] **Price chart**: `/chart` shows candlesticks and volume for a chosen symbol with
+      Lightweight Charts 5.4.0, from `/api/symbols` and `/api/bars/<symbol>`. Report charts
+      (monthly heatmap, histograms, optimizer grids) are for Apache ECharts, which can draw more
+      than time series.
 - [ ] **Plot registry on `Cond`**: strategies currently compute indicator values (e.g. `sma5()`
       in `logic()`) and throw them away - only buy/sell/short/cover booleans survive into
       `Cond`. Add `cond.plot(name, series, pane=..., color=...)` so indicator values ride back
@@ -114,8 +115,8 @@ earlier items unblock or de-risk later ones.
       overlays so the chart can never disagree with the backtest.
 - [ ] **Signal markers from `build_trade_list`** - entry/exit price, date, direction already
       exist per trade; map directly onto chart markers, no new plumbing needed.
-- [ ] **Add a real API layer** to `Middleware` (currently three template routes, zero data
-      endpoints): `/api/bars`, `/api/run` (returns a windowed `BacktestResult`), `/ws/stream`
+- [ ] **Add a real API layer** to `Middleware` (`/api/symbols` and `/api/bars` are done):
+      `/api/run` (returns a windowed `BacktestResult`), `/ws/stream`
       for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the
       natural pub/sub bus between the live-trading process and web workers.

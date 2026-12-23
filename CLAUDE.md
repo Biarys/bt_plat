@@ -47,10 +47,15 @@ uv run python Tests/test_refactored_integration.py                  # NOTE: runs
 path above. The two test methods use `subTest` internally, so per-symbol cases cannot be
 selected from the command line - filter by editing `cls.stock_list` in `setUpClass`.
 
-Flask UI (skeleton only, three template routes):
+Flask UI: `/chart` shows candlesticks and volume for one symbol with TradingView Lightweight
+Charts 5.4.0 (pinned from unpkg with an integrity hash; its license requires the TradingView credit
+and link under the chart). Data comes from `/api/symbols` and `/api/bars/<symbol>?start=&end=` in
+[Middleware/routes.py](Middleware/routes.py), read with `ReaderFactory(BT_READER, BT_DATA)`
+(environment variables, default `csv_files` and `Tests/MultiCharts/data`):
 
 ```bash
 uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
+uv run python -m unittest Tests.test_api
 ```
 
 ## Architecture
