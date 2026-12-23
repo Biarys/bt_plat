@@ -6,7 +6,7 @@ A run is asked for with a spec, plain JSON that is enough to repeat it:
 
     {"strategy": "main:StrategySMALong",            # module:class
      "settings": {"buy_on": "Open", "margin": 0.5},  # Settings fields, the rest default
-     "params": {"fast": 10},                         # attributes the strategy class sets
+     "params": {"fast": 10},                         # see strategy_params
      "data": {"reader": "csv_files", "path": "Tests/MultiCharts/data"}}
 
 Each run gets a folder, runs/<id>/:
@@ -145,6 +145,41 @@ class RunService:
         return os.path.join(self._path(run_id), name)
 
 
+PARAM_TYPES = (bool, int, float, str)
+
+
+def strategy_params(strategy):
+    """
+    What a run's params can change: the plain values (numbers, text, True or False) that the
+    strategy class or its parents set, name -> default. universe_size counts only if the strategy
+    has a universe.
+    """
+    from Backtest.platform_core import Backtest
+    params = {}
+    for cls in reversed(strategy.__mro__):
+        for name, value in vars(cls).items():
+            if not name.startswith("_") and (value is None or isinstance(value, PARAM_TYPES)):
+                params[name] = value
+    if strategy.universe is Backtest.universe:
+        params.pop("universe_size", None)
+    return params
+
+
+def _check_param(strategy, name, value, default):
+    if default is None:
+        fits = isinstance(value, PARAM_TYPES)
+    elif isinstance(default, bool):
+        fits = isinstance(value, bool)
+    elif isinstance(default, int):
+        fits = isinstance(value, int) and not isinstance(value, bool)
+    elif isinstance(default, float):
+        fits = isinstance(value, (int, float)) and not isinstance(value, bool)
+    else:
+        fits = isinstance(value, str)
+    if not fits:
+        raise ValueError(f"{strategy.__name__}.{name} is {type(default).__name__}, got {value!r}")
+
+
 def _check(spec):
     """The spec with defaults and every Settings field filled in, or ValueError."""
     if not isinstance(spec, dict):
@@ -152,9 +187,11 @@ def _check(spec):
     strategy = _strategy(spec.get("strategy"))
     settings = Settings(**(spec.get("settings") or {}))
     params = spec.get("params") or {}
-    for name in params:
-        if not hasattr(strategy, name) or callable(getattr(strategy, name)):
-            raise ValueError(f"'{name}' is not an attribute of {strategy.__name__}")
+    defaults = strategy_params(strategy)
+    for name, value in params.items():
+        if name not in defaults:
+            raise ValueError(f"'{name}' is not a param of {strategy.__name__}: {sorted(defaults)}")
+        _check_param(strategy, name, value, defaults[name])
     data = spec.get("data") or {}
     try:
         ReaderFactory(data.get("reader"), data.get("path"))

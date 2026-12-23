@@ -7,6 +7,9 @@
         crossorigin="anonymous"></script>
 <style>
     #chart { height: 70vh; min-height: 400px; }
+    #options .form-group { margin-right: 1rem; }
+    #options label { font-size: 0.8rem; margin-bottom: 0; }
+    #options input[type=number], #options select { width: 8rem; }
 </style>
 {% endblock %}
 {% block content %}
@@ -22,6 +25,11 @@
         <button id="run" class="btn btn-primary ml-2">Run</button>
         <span id="run-status" class="ml-3 text-muted"></span>
     </div>
+    <details id="options" class="mb-2">
+        <summary>Params and settings <small class="text-muted">(changed values only are sent)</small></summary>
+        <div class="d-flex flex-wrap mt-2" id="params"></div>
+        <div class="d-flex flex-wrap" id="settings"></div>
+    </details>
     <div id="hover" class="small text-muted mb-1">&nbsp;</div>
     <div id="chart"></div>
     <p class="small text-muted mt-2">
@@ -49,6 +57,8 @@
     const strategySelect = document.getElementById("strategy");
     const runButton = document.getElementById("run");
     const runStatus = document.getElementById("run-status");
+    const paramsBox = document.getElementById("params");
+    const settingsBox = document.getElementById("settings");
     const hover = document.getElementById("hover");
     // marker texts by bar time, shown for the bar under the cursor. Labels on the chart pile up
     let markerTexts = new Map();
@@ -108,6 +118,72 @@
         hover.textContent = texts ? `${timeKey(param.time)}: ${texts.join(", ")}` : "\u00a0";
     });
 
+    // one input per param or setting. Each keeps its default and type in data-*, see formValues
+    function addInput(box, kind, name, type, value, choices) {
+        const group = document.createElement("div");
+        group.className = "form-group";
+        const id = `${kind}-${name}`;
+        let input;
+        if (choices) {
+            input = document.createElement("select");
+            for (const choice of choices) input.add(new Option(choice, choice));
+        } else {
+            input = document.createElement("input");
+            input.type = type === "bool" ? "checkbox" : type === "str" ? "text" : "number";
+            if (type === "int") input.step = "1";
+            if (type === "float") input.step = "any";
+        }
+        input.id = id;
+        input.className = type === "bool" ? "form-check-input ml-0 position-static d-block" : "form-control form-control-sm";
+        Object.assign(input.dataset, { kind, name, type, default: JSON.stringify(value) });
+        setInput(input, value);
+        const label = document.createElement("label");
+        label.htmlFor = id;
+        label.textContent = name;
+        group.append(label, input);
+        box.append(group);
+    }
+
+    function setInput(input, value) {
+        if (input.type === "checkbox") input.checked = Boolean(value);
+        else input.value = value === null ? "" : value;
+    }
+
+    async function showParams(name) {
+        paramsBox.replaceChildren();
+        const { params } = await getJson(`/api/strategies/${encodeURIComponent(name)}`);
+        // a param without a default (type null) takes any number
+        for (const param of params) addInput(paramsBox, "param", param.name, param.type || "float", param.default);
+    }
+
+    // {params, settings} with the values that differ from the defaults. Throws on a bad number
+    function formValues() {
+        const values = { params: {}, settings: {} };
+        for (const input of document.querySelectorAll("#options [data-kind]")) {
+            const { kind, name, type } = input.dataset;
+            let value;
+            if (type === "bool") value = input.checked;
+            else if (type === "str") value = input.value;
+            else if (input.value === "" && input.dataset.default === "null") continue;
+            else {
+                value = Number(input.value);
+                if (input.value === "" || !Number.isFinite(value) || (type === "int" && !Number.isInteger(value))) {
+                    throw new Error(`${name} must be ${type === "int" ? "a whole number" : "a number"}`);
+                }
+            }
+            if (JSON.stringify(value) !== input.dataset.default) values[kind + "s"][name] = value;
+        }
+        return values;
+    }
+
+    // puts a run's values in the form
+    function fillForm(params, settings) {
+        for (const input of document.querySelectorAll("#options [data-kind]")) {
+            const values = input.dataset.kind === "param" ? params : settings;
+            if (values && input.dataset.name in values) setInput(input, values[input.dataset.name]);
+        }
+    }
+
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
     // waits for the run to finish, then draws its trades
@@ -144,9 +220,9 @@
             const response = await fetch("/api/runs", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ strategy: strategySelect.value }),
+                body: JSON.stringify({ strategy: strategySelect.value, ...formValues() }),
             });
-            if (!response.ok) throw new Error(`${response.status}`);
+            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `${response.status}`);
             await follow((await response.json()).id);
         } catch (error) {
             runStatus.textContent = `Could not run: ${error.message}`;
@@ -193,7 +269,18 @@
         await show(select.value);
 
         for (const name of await getJson("/api/strategies")) strategySelect.add(new Option(name, name));
+        for (const field of await getJson("/api/settings")) {
+            addInput(settingsBox, "setting", field.name, field.type, field.default, field.choices);
+        }
+        strategySelect.addEventListener("change", () => showParams(strategySelect.value));
         runButton.addEventListener("click", startRun);
+
+        // a run in the URL: show its strategy and values in the form, then its trades
+        let run = null;
+        if (runId) run = await getJson(`/api/runs/${runId}`).catch(() => null);
+        if (run && run.strategy) strategySelect.value = run.strategy;
+        if (strategySelect.value) await showParams(strategySelect.value);
+        if (run) fillForm(run.params, run.settings);
         if (runId) follow(runId).catch(error => { runStatus.textContent = `Could not load run ${runId}: ${error.message}`; });
     }
 

@@ -79,12 +79,21 @@ class TestRuns(unittest.TestCase):
                      {**SPEC, "strategy": "nope"},
                      {**SPEC, "settings": {"margin": 2}},
                      {**SPEC, "params": {"logic": 1}},
+                     {**SPEC, "params": {"fast": 2.5}},
+                     {**SPEC, "params": {"slow": "25"}},
                      {**SPEC, "data": {"reader": "csv_files", "path": "no/such/folder"}}):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
                 self.service.submit(spec)
         with self.assertRaises(TypeError):
             self.service.submit({**SPEC, "settings": {"no_such_field": 1}})
         self.assertEqual(len(os.listdir(self.folder)), before)
+
+    def test_strategy_params(self):
+        from Middleware.runs import strategy_params
+        from Tests.test_universe import TopMomentum
+        self.assertEqual(strategy_params(StrategySMALong), {"fast": 5, "slow": 25})
+        # universe_size only with a universe
+        self.assertEqual(strategy_params(TopMomentum)["universe_size"], 2)
 
     def test_unknown_ids_are_refused(self):
         for run_id in ("0123456789ab", "../../etc", ""):

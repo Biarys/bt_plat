@@ -2,15 +2,19 @@ import Backtest.platform_core as bt
 from Backtest.indicators import SMA
 
 class StrategySMALong(bt.Backtest):
+        # lengths of the two averages. Runs can change them: optimize params, or the chart's form
+        fast = 5
+        slow = 25
+
         def logic(self, current_asset, cond):
             
-            sma5 = SMA(current_asset, "Close", 5)
-            sma25 = SMA(current_asset, "Close", 25)
+            sma_fast = SMA(current_asset, "Close", self.fast)
+            sma_slow = SMA(current_asset, "Close", self.slow)
 
-            cond.buy = sma5() > sma25()
-            cond.sell = sma5() < sma25()
+            cond.buy = sma_fast() > sma_slow()
+            cond.sell = sma_fast() < sma_slow()
             
-            # shortCond = sma5() < sma25()
-            # coverCond = sma5() > sma25()
+            # shortCond = sma_fast() < sma_slow()
+            # coverCond = sma_fast() > sma_slow()
 
             # return buyCond, sellCond, shortCond, coverCond

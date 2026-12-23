@@ -118,7 +118,9 @@ earlier items unblock or de-risk later ones.
       above the chart, since labels on the chart pile up.
 - [x] **Run service** (`Middleware/runs.py`): `POST /api/runs` queues a run in a process pool and
       returns its id at once; status, statistics, trades and equity are read from `runs/<id>/`.
-- [ ] **More of the API**: settings and params from the page, a list of past runs, an equity
+- [x] **Settings and params form** on the chart page, from `/api/settings` and
+      `/api/strategies/<name>`. A run in the URL fills it with that run's values.
+- [ ] **More of the API**: a list of past runs, an equity
       pane, optimizer runs through the run service, `/ws/stream`
       for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the

@@ -1,12 +1,15 @@
+import dataclasses
 import os
 
 import pandas as pd
 from flask import abort, current_app, jsonify, render_template, request
+from werkzeug.exceptions import HTTPException
 
 from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from . import app
-from .runs import RunNotDone, RunNotFound, RunService
+from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
+from .runs import RunNotDone, RunNotFound, RunService, _strategy, strategy_params
 
 # where the chart reads prices from: a ReaderFactory type and its path. Set BT_READER and BT_DATA
 # in the environment, or app.config before the first request
@@ -35,6 +38,14 @@ def _runs():
     if service is None or (service.folder, service.workers) != (config["BT_RUNS"], config["BT_WORKERS"]):
         service = current_app.extensions["bt_runs"] = RunService(config["BT_RUNS"], config["BT_WORKERS"])
     return service
+
+
+@app.errorhandler(HTTPException)
+def _api_error(error):
+    # the API answers errors in JSON, {error}, so the page can show the reason
+    if request.path.startswith("/api/"):
+        return jsonify(error=error.description), error.code
+    return error
 
 
 @app.errorhandler(RunNotFound)
@@ -114,6 +125,48 @@ def strategies():
     return jsonify(sorted(current_app.config["BT_STRATEGIES"]))
 
 
+# Settings the form doesn't offer yet, and runs keep their defaults: Spark isn't needed for now (it
+# starts a local JVM per run and isn't faster on one machine), use_complete_candles_only is for
+# live trading
+_HIDDEN_SETTINGS = {"backtest_engine", "use_complete_candles_only"}
+# custom sizing needs a function, which the form can't give yet
+_CHOICES = {"position_size_type": [kind for kind in POSITION_SIZE_TYPES if kind != "custom"]}
+
+
+@app.route("/api/settings")
+def settings_fields():
+    """The Settings fields a run can set, in order: [{name, type, default, choices}]. type is
+    int, float, str or bool; choices lists the allowed values, or is null."""
+    fields = []
+    for field in dataclasses.fields(Settings):
+        if field.name in _HIDDEN_SETTINGS:
+            continue
+        choices = list(PRICE_COLUMNS) if field.name.endswith("_on") else _CHOICES.get(field.name)
+        fields.append({"name": field.name, "type": field.type.__name__, "default": field.default,
+                       "choices": choices})
+    return jsonify(fields)
+
+
+def _strategy_name(path):
+    """The name of a strategy in BT_STRATEGIES, from its module:Class."""
+    names = {value: name for name, value in current_app.config["BT_STRATEGIES"].items()}
+    return names.get(path)
+
+
+@app.route("/api/strategies/<name>")
+def strategy(name):
+    """
+    {name, params}: params are what a run can change (see strategy_params), as
+    [{name, type, default}] like /api/settings. type is null when the default is None.
+    """
+    path = current_app.config["BT_STRATEGIES"].get(name)
+    if path is None:
+        abort(404, f"no strategy {name!r}")
+    params = [{"name": param, "type": None if default is None else type(default).__name__, "default": default}
+              for param, default in strategy_params(_strategy(path)).items()]
+    return jsonify(name=name, params=params)
+
+
 @app.route("/api/runs", methods=["POST"])
 def submit_run():
     """
@@ -143,9 +196,14 @@ def list_runs():
 
 @app.route("/api/runs/<run_id>")
 def run_status(run_id):
-    """{id, state, created, started, finished, error}, and the summary statistics once done."""
+    """
+    {id, state, created, started, finished, error, strategy, settings, params}, and the summary
+    statistics once done. strategy is its name in /api/strategies, or null if it isn't listed.
+    """
     service = _runs()
     status = service.status(run_id)
+    spec = service.spec(run_id)
+    status.update(strategy=_strategy_name(spec["strategy"]), settings=spec["settings"], params=spec["params"])
     if status["state"] == "done":
         status["statistics"] = service.statistics(run_id)
     return jsonify(status)

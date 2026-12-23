@@ -74,6 +74,11 @@ the id at once. The worker writes `runs/<id>/` (gitignored, `BT_RUNS`): `spec.js
 `/equity` the rest. Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers.
+The web app is a local, one-user interface to the backtester, so the page should in time offer
+whatever the Python API does. The chart's form lists `/api/settings` (Settings fields; not yet
+`backtest_engine`, `use_complete_candles_only` and `custom` sizing) and `/api/strategies/<name>` params, and sends only
+changed values. Params are `strategy_params`: plain values (numbers, text, bools) the strategy class
+sets, like `fast = 5`; a value must have its default's type. API errors are JSON, `{error}`.
 
 ## Architecture
 

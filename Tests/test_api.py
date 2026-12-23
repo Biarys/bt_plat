@@ -107,6 +107,34 @@ class TestApi(unittest.TestCase):
         self.assertEqual(len(equity), len(pd.read_csv(os.path.join(self.runs, self.run_id, "equity.csv"))))
         self.assertEqual(set(equity[0]), {"time", "value"})
 
+    def test_settings_are_the_dataclass(self):
+        fields = {field["name"]: field for field in self.get("/api/settings")}
+        defaults = Settings()
+        for name, field in fields.items():
+            self.assertEqual(field["default"], getattr(defaults, name), name)
+        self.assertEqual(fields["buy_on"]["choices"], ["Open", "High", "Low", "Close"])
+        self.assertEqual(fields["buy_delay"]["type"], "int")
+        self.assertNotIn("custom", fields["position_size_type"]["choices"])
+        self.assertNotIn("backtest_engine", fields)
+
+    def test_strategy_params(self):
+        self.assertEqual(self.get("/api/strategies/SMA long"), {"name": "SMA long", "params": [
+            {"name": "fast", "type": "int", "default": 5}, {"name": "slow", "type": "int", "default": 25}]})
+        self.assertIn("error", self.get("/api/strategies/nope", status=404))
+
+    def test_a_run_with_params(self):
+        response = self.client.post("/api/runs", json={"strategy": "SMA long", "params": {"fast": 10},
+                                                      "settings": {"buy_on": "Open", "buy_delay": 1}})
+        self.assertEqual(response.status_code, 202, response.get_data(as_text=True))
+        run = self.get(f"/api/runs/{response.get_json()['id']}")
+        self.assertEqual((run["strategy"], run["params"]), ("SMA long", {"fast": 10}))
+        self.assertEqual(run["settings"]["buy_on"], "Open")
+        strategy = StrategySMALong("x", settings=Settings(buy_on="Open", buy_delay=1))
+        strategy.fast = 10
+        expected = strategy.run(ReaderFactory("csv_files", FOLDER)).statistics.summary.loc["Net profit", "All"]
+        self.assertAlmostEqual(run["statistics"]["All"]["Net profit"], expected)
+        self.assertNotAlmostEqual(expected, self.get(f"/api/runs/{self.run_id}")["statistics"]["All"]["Net profit"])
+
     def test_bad_runs(self):
         self.assertEqual(self.client.post("/api/runs", json={"strategy": "nope"}).status_code, 400)
         self.assertEqual(self.client.post("/api/runs", json={"strategy": "SMA long",
@@ -114,6 +142,11 @@ class TestApi(unittest.TestCase):
         self.assertEqual(self.client.post("/api/runs", json={"strategy": "SMA long",
                                                              "settings": {"nope": 1}}).status_code, 400)
         self.assertEqual(self.client.post("/api/runs", data="not json").status_code, 400)
+        for params in ({"fast": 1.5}, {"fast": "10"}, {"fast": True}, {"logic": 1}, {"nope": 1}):
+            with self.subTest(params=params):
+                response = self.client.post("/api/runs", json={"strategy": "SMA long", "params": params})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.get_json())
         self.get("/api/runs/0123456789ab", status=404)
         self.get("/api/runs/0123456789ab/trades", status=404)
 

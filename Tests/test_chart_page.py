@@ -186,6 +186,41 @@ class TestChartPage(unittest.TestCase):
         self.assertEqual(self.page.evaluate("markers.markers().length"), self.marker_count("JPM", self.run_id))
         self.assertEqual(self.query(), {"symbol": "JPM", "run": self.run_id})
 
+    def test_the_form_sends_changed_values(self):
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "SMA long")
+        self.page.click("#options summary")
+        self.page.fill("#param-fast", "10")
+        self.page.select_option("#setting-buy_on", "Open")
+        self.page.fill("#setting-buy_delay", "1")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "net profit")
+        run = self.api(f"/api/runs/{self.query()['run']}")
+        self.assertEqual(run["params"], {"fast": 10})
+        self.assertEqual((run["settings"]["buy_on"], run["settings"]["buy_delay"]), ("Open", 1))
+        self.assertEqual(run["settings"]["margin"], 1.0)
+
+        # a reload shows the run's values
+        self.page.reload()
+        self.wait_for_text("#run-status", "net profit")
+        self.assertEqual(self.page.locator("#param-fast").input_value(), "10")
+        self.assertEqual(self.page.locator("#param-slow").input_value(), "25")
+        self.assertEqual(self.page.locator("#setting-buy_on").input_value(), "Open")
+
+    def test_a_bad_value_is_not_sent(self):
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "SMA long")
+        self.page.click("#options summary")
+        self.page.fill("#param-fast", "2.5")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "fast must be a whole number")
+        self.page.fill("#param-fast", "5")
+        self.page.fill("#setting-margin", "2")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "margin must be above 0")
+        # the browser logs the 400 it was meant to get
+        self.errors = [error for error in self.errors if "status of 400" not in error]
+
     def test_a_failing_run(self):
         self.open("/chart?symbol=AAPL")
         self.page.select_option("#strategy", "Broken")
