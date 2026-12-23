@@ -182,6 +182,8 @@ Done:
       (`test_look_ahead.py`). Add new strategies and indicators to it.
 - [x] **Strategy with no trades:** gives an empty trade list and a flat equity curve
       (`test_no_trades.py`).
+- [x] **Web app:** the API and the run service (`test_api.py`, `test_runs.py`), and the chart
+      page in a real browser with Playwright (`test_chart_page.py`).
 
 To do:
 

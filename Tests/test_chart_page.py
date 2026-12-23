@@ -1,0 +1,199 @@
+"""
+Checks the chart page (/chart) in a real browser with Playwright: bars, the Run button, trade
+markers, the hover line and the URL. The app runs on a free port in a thread, with runs going to
+a temporary folder inside the request (BT_WORKERS=0).
+
+The chart is a canvas, so what it draws is read with the chart's own API through page.evaluate:
+candles.data(), markers.markers(), timeToCoordinate and priceToCoordinate.
+
+Needs Playwright's Chromium, and internet, since the page loads Lightweight Charts from unpkg:
+    uv sync && uv run playwright install chromium
+Run from the repo root:
+    python -m unittest Tests.test_chart_page
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from urllib.parse import parse_qs, urlparse
+
+import pandas as pd
+from werkzeug.serving import WSGIRequestHandler, make_server
+
+sys.path.append(sys.path[0] + "/..")
+from Middleware import app
+
+try:
+    from playwright.sync_api import Error as PlaywrightError, sync_playwright
+except ImportError:
+    sync_playwright = None
+
+FOLDER = os.path.join("Tests", "MultiCharts", "data")
+
+
+class QuietHandler(WSGIRequestHandler):
+    def log_request(self, *args):
+        pass
+
+
+def js_number(value):
+    """A number as JavaScript prints it in a template string: 30, not 30.0."""
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+class TestChartPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if sync_playwright is None:
+            raise unittest.SkipTest("Playwright isn't installed: uv sync")
+        cls.playwright = sync_playwright().start()
+        try:
+            cls.browser = cls.playwright.chromium.launch()
+        except PlaywrightError as error:
+            cls.playwright.stop()
+            raise unittest.SkipTest(f"no browser for Playwright, run: uv run playwright install chromium\n{error}")
+
+        cls.runs = tempfile.mkdtemp()
+        app.config.update(TESTING=True, BT_READER="csv_files", BT_DATA=FOLDER, BT_RUNS=cls.runs, BT_WORKERS=0,
+                          BT_STRATEGIES={"SMA long": "main:StrategySMALong", "Broken": "Tests.test_runs:Broken"})
+        cls.server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_port}"
+
+        # a finished run for the tests that don't click Run themselves
+        request = urllib.request.Request(f"{cls.base}/api/runs", data=json.dumps({"strategy": "SMA long"}).encode(),
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request) as response:
+            cls.run_id = json.load(response)["id"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.browser.close()
+        cls.playwright.stop()
+        shutil.rmtree(cls.runs)
+
+    def setUp(self):
+        self.page = self.browser.new_page(viewport={"width": 1400, "height": 900})
+        self.errors = []
+        self.page.on("console", lambda message: message.type == "error" and self.errors.append(message.text))
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+
+    def tearDown(self):
+        self.page.close()
+        self.assertEqual(self.errors, [], "errors in the page")
+
+    def api(self, path):
+        with urllib.request.urlopen(f"{self.base}{path}") as response:
+            return json.load(response)
+
+    def open(self, path="/chart"):
+        """Opens the page and waits for the first symbol's bars."""
+        self.page.goto(f"{self.base}{path}")
+        try:
+            self.page.wait_for_function("typeof LightweightCharts !== 'undefined'", timeout=15000)
+        except PlaywrightError:
+            self.fail("Lightweight Charts didn't load from unpkg. These tests need internet")
+        self.wait_for_text("#status", r"\d+ bars")
+        # the strategies are listed after the bars
+        self.page.wait_for_function("document.getElementById('strategy').options.length > 0")
+
+    def wait_for_text(self, selector, pattern):
+        self.page.wait_for_function(
+            "([selector, pattern]) => new RegExp(pattern).test(document.querySelector(selector).textContent)",
+            arg=[selector, pattern], timeout=15000)
+
+    def text(self, selector):
+        return self.page.locator(selector).text_content()
+
+    def query(self):
+        return {name: values[0] for name, values in parse_qs(urlparse(self.page.url).query).items()}
+
+    def marker_count(self, symbol, run_id):
+        trades = self.api(f"/api/runs/{run_id}/trades?symbol={symbol}")
+        return sum(1 if trade["exit_time"] is None else 2 for trade in trades)
+
+    def test_symbols_and_bars(self):
+        self.open()
+        symbols = self.api("/api/symbols")
+        options = self.page.locator("#symbol option").all_text_contents()
+        self.assertEqual(options, symbols)
+        bars = self.api(f"/api/bars/{symbols[0]}")
+        self.assertEqual(self.text("#status"), f"{len(bars)} bars")
+        self.assertEqual(self.page.evaluate("candles.data().length"), len(bars))
+
+    def test_changing_symbol(self):
+        self.open("/chart?symbol=AAPL")
+        self.assertEqual(self.page.locator("#symbol").input_value(), "AAPL")
+        bars = self.api("/api/bars/JPM")
+        self.page.select_option("#symbol", "JPM")
+        self.wait_for_text("#status", f"^{len(bars)} bars$")
+        self.assertEqual(self.query()["symbol"], "JPM")
+        self.assertEqual(self.page.evaluate("candles.data().length"), len(bars))
+        self.assertEqual(self.page.evaluate("candles.data().at(-1).close"), bars[-1]["close"])
+
+    def test_run_button_draws_the_trades(self):
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "SMA long")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "net profit")
+        run_id = self.query()["run"]
+        self.assertEqual(self.api(f"/api/runs/{run_id}")["state"], "done")
+        self.assertEqual(self.page.evaluate("markers.markers().length"), self.marker_count("AAPL", run_id))
+        self.assertIn("trades on AAPL", self.text("#run-status"))
+
+    def test_hover_shows_the_trade(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        trades = self.api(f"/api/runs/{self.run_id}/trades?symbol=AAPL")
+        closed = [trade for trade in trades if trade["exit_time"] is not None]
+        trade = closed[len(closed) // 2]
+
+        # zoom in around the trade, so its bars are wide enough to point at
+        start = (pd.Timestamp(trade["entry_time"]) - pd.Timedelta(days=30)).strftime("%Y-%m-%d")
+        end = (pd.Timestamp(trade["exit_time"]) + pd.Timedelta(days=30)).strftime("%Y-%m-%d")
+        self.page.evaluate("([from, to]) => chart.timeScale().setVisibleRange({from, to})", [start, end])
+        self.page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        box = self.page.locator("#chart").bounding_box()
+
+        for time, price, expected in (
+                (trade["entry_time"], trade["entry_price"],
+                 f"Buy {js_number(trade['shares'])} @ {js_number(trade['entry_price'])}"),
+                (trade["exit_time"], trade["exit_price"], f"Sell @ {js_number(trade['exit_price'])} (")):
+            with self.subTest(time=time):
+                x, y = self.page.evaluate("([time, price]) => [chart.timeScale().timeToCoordinate(time), "
+                                          "candles.priceToCoordinate(price)]", [time, price])
+                self.assertIsNotNone(x, f"{time} isn't on screen")
+                self.page.mouse.move(box["x"] + x, box["y"] + y)
+                self.wait_for_text("#hover", f"^{time}: ")
+                self.assertIn(expected, self.text("#hover"))
+
+    def test_reload_with_a_run(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        self.assertEqual(self.page.evaluate("markers.markers().length"), self.marker_count("AAPL", self.run_id))
+        self.assertEqual(self.query(), {"symbol": "AAPL", "run": self.run_id})
+
+    def test_changing_symbol_after_a_run(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        self.page.select_option("#symbol", "JPM")
+        self.wait_for_text("#run-status", "trades on JPM")
+        self.assertEqual(self.page.evaluate("markers.markers().length"), self.marker_count("JPM", self.run_id))
+        self.assertEqual(self.query(), {"symbol": "JPM", "run": self.run_id})
+
+    def test_a_failing_run(self):
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "Broken")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "failed")
+        self.assertIn("broken on purpose", self.page.locator("#run-status").get_attribute("title"))
+        self.assertEqual(self.page.evaluate("markers.markers().length"), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -56,7 +56,14 @@ and link under the chart). Data comes from `/api/symbols` and `/api/bars/<symbol
 ```bash
 uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
 uv run python -m unittest Tests.test_api Tests.test_runs
+uv run playwright install chromium            # once, for the browser tests below
+uv run python -m unittest Tests.test_chart_page
 ```
+
+`test_chart_page` drives `/chart` in headless Chromium with Playwright (a dev dependency): bars,
+the Run button, markers, the hover line, the URL. It reads the canvas through the page's own
+`chart`, `candles` and `markers` objects, so renaming them breaks it. It needs internet for unpkg,
+and skips if Playwright's browser isn't installed.
 
 Runs from the page go through [Middleware/runs.py](Middleware/runs.py) (`RunService`), not
 `Backtest.run` in the request: `POST /api/runs` `{strategy, settings, params}` saves a spec and
