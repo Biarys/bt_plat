@@ -1,18 +1,25 @@
 """
-Checks the chart's data endpoints in Middleware/routes.py with Flask's test client, on the
-prices in Tests/MultiCharts/data.
+Checks the chart's endpoints in Middleware/routes.py with Flask's test client, on the prices in
+Tests/MultiCharts/data: prices, strategies and runs. Runs go to a temporary folder and run inside
+the request (BT_WORKERS=0).
 
 Run from the repo root:
     python -m unittest Tests.test_api
 """
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 import numpy as np
 import pandas as pd
 
 sys.path.append(sys.path[0] + "/..")
+from Backtest import constants as C
+from Backtest.data_reader import ReaderFactory
+from Backtest.settings import Settings
+from main import StrategySMALong
 from Middleware import app
 
 FOLDER = os.path.join("Tests", "MultiCharts", "data")
@@ -21,8 +28,19 @@ FOLDER = os.path.join("Tests", "MultiCharts", "data")
 class TestApi(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        app.config.update(TESTING=True, BT_READER="csv_files", BT_DATA=FOLDER)
+        cls.runs = tempfile.mkdtemp()
+        app.config.update(TESTING=True, BT_READER="csv_files", BT_DATA=FOLDER, BT_RUNS=cls.runs, BT_WORKERS=0,
+                          BT_STRATEGIES={"SMA long": "main:StrategySMALong"})
         cls.client = app.test_client()
+        response = cls.client.post("/api/runs", json={"strategy": "SMA long", "settings": {"buy_on": "Open", "buy_delay": 1}})
+        assert response.status_code == 202, response.get_data(as_text=True)
+        cls.run_id = response.get_json()["id"]
+        cls.expected = StrategySMALong("x", settings=Settings(buy_on="Open", buy_delay=1)).run(
+            ReaderFactory("csv_files", FOLDER)).trade_list
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.runs)
 
     def get(self, url, status=200):
         response = self.client.get(url)
@@ -54,6 +72,50 @@ class TestApi(unittest.TestCase):
         page = self.client.get("/chart").get_data(as_text=True)
         self.assertIn("lightweight-charts@5.4.0", page)
         self.assertIn("https://www.tradingview.com/", page)
+        self.assertIn('id="strategy"', page)
+
+    def test_strategies(self):
+        self.assertEqual(self.get("/api/strategies"), ["SMA long"])
+
+    def test_a_finished_run_has_its_statistics(self):
+        run = self.get(f"/api/runs/{self.run_id}")
+        self.assertEqual(run["state"], "done", run.get("error"))
+        self.assertIn("Net profit", run["statistics"]["All"])
+        self.assertIn(self.run_id, [listed["id"] for listed in self.get("/api/runs")])
+
+    def test_trades_of_a_symbol_are_the_trade_list(self):
+        trades = pd.DataFrame(self.get(f"/api/runs/{self.run_id}/trades?symbol=AAPL"))
+        expected = self.expected[(self.expected[C.SYMBOL] == "AAPL") & (self.expected[C.WEIGHT] > 0)]
+        expected = expected.sort_values(C.DATE_ENTRY, kind="stable")
+        self.assertEqual(len(trades), len(expected))
+        self.assertEqual(trades["entry_time"].tolist(), expected[C.DATE_ENTRY].dt.strftime("%Y-%m-%d").tolist())
+        np.testing.assert_allclose(trades["entry_price"], expected[C.ENTRY_PRICE])
+        np.testing.assert_allclose(trades["shares"], expected[C.WEIGHT])
+        np.testing.assert_allclose(trades["profit"], expected[C.DOLLAR_PROFIT])
+        closed = expected[C.DATE_EXIT] != "Open"
+        self.assertEqual(trades.loc[closed.values, "exit_time"].tolist(),
+                         pd.to_datetime(expected.loc[closed, C.DATE_EXIT]).dt.strftime("%Y-%m-%d").tolist())
+
+    def test_an_open_trade_has_no_exit_time(self):
+        trades = self.get(f"/api/runs/{self.run_id}/trades")
+        still_open = [trade for trade in trades if trade["exit_time"] is None]
+        self.assertEqual(len(still_open), ((self.expected[C.DATE_EXIT] == "Open") & (self.expected[C.WEIGHT] > 0)).sum())
+        self.assertGreater(len(still_open), 0)
+
+    def test_equity(self):
+        equity = self.get(f"/api/runs/{self.run_id}/equity")
+        self.assertEqual(len(equity), len(pd.read_csv(os.path.join(self.runs, self.run_id, "equity.csv"))))
+        self.assertEqual(set(equity[0]), {"time", "value"})
+
+    def test_bad_runs(self):
+        self.assertEqual(self.client.post("/api/runs", json={"strategy": "nope"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/runs", json={"strategy": "SMA long",
+                                                             "settings": {"margin": 2}}).status_code, 400)
+        self.assertEqual(self.client.post("/api/runs", json={"strategy": "SMA long",
+                                                             "settings": {"nope": 1}}).status_code, 400)
+        self.assertEqual(self.client.post("/api/runs", data="not json").status_code, 400)
+        self.get("/api/runs/0123456789ab", status=404)
+        self.get("/api/runs/0123456789ab/trades", status=404)
 
 
 if __name__ == "__main__":

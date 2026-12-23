@@ -1,0 +1,233 @@
+"""
+Runs backtests for the web app and keeps their results, so a request never waits for a backtest
+and a result outlives the server.
+
+A run is asked for with a spec, plain JSON that is enough to repeat it:
+
+    {"strategy": "main:StrategySMALong",            # module:class
+     "settings": {"buy_on": "Open", "margin": 0.5},  # Settings fields, the rest default
+     "params": {"fast": 10},                         # attributes the strategy class sets
+     "data": {"reader": "csv_files", "path": "Tests/MultiCharts/data"}}
+
+Each run gets a folder, runs/<id>/:
+
+    spec.json        the spec, with every Settings field filled in
+    status.json      state (queued, running, done, failed), times and the error
+    trades.csv       result.trade_list
+    equity.csv       the equity curve
+    statistics.json  statistics.summary, a dict per column (All, Long, Short, Benchmark)
+    universe.csv     the universe, if the run had one
+
+The state is kept on disk, not in memory, so every process of the server sees the same runs.
+Runs go to a process pool. RunService assumes it is the only one using its folder: when it
+starts, runs left queued or running by a server that stopped are marked failed.
+"""
+import importlib
+import json
+import os
+import re
+import traceback
+import uuid
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from dataclasses import asdict
+from datetime import datetime
+from functools import lru_cache
+
+import pandas as pd
+
+from Backtest import constants as C
+from Backtest.data_reader import ReaderFactory
+from Backtest.settings import Settings
+
+QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
+_ID = re.compile(r"[0-9a-f]{12}")
+
+
+class RunNotFound(KeyError):
+    pass
+
+
+class RunNotDone(RuntimeError):
+    pass
+
+
+class RunService:
+    """
+    - folder:  where the runs are saved
+    - workers: processes for running backtests. 0 runs each one in submit, before it returns,
+               which is handy for tests and debugging
+    """
+    def __init__(self, folder, workers=2):
+        self.folder = folder
+        self.workers = workers
+        self._pool = None
+        os.makedirs(folder, exist_ok=True)
+        for run in self.list_runs():
+            if run["state"] in (QUEUED, RUNNING):
+                _set_status(self._path(run["id"]), FAILED, error="interrupted: the server stopped")
+
+    def submit(self, spec):
+        """
+        Checks the spec, saves it and queues the run. Returns the run id. A spec that can't run
+        raises ValueError (or TypeError for an unknown Settings field) before anything is saved.
+        """
+        spec = _check(spec)
+        run_id = uuid.uuid4().hex[:12]
+        folder = os.path.join(self.folder, run_id)
+        os.makedirs(folder)
+        _write_json(os.path.join(folder, "spec.json"), spec)
+        _set_status(folder, QUEUED, id=run_id, created=_now())
+        if self.workers == 0:
+            _execute(spec, folder)
+        else:
+            try:
+                future = self._get_pool().submit(_execute, spec, folder)
+            except BrokenProcessPool:
+                # a worker died and took the pool with it: start a new one
+                self._pool = None
+                future = self._get_pool().submit(_execute, spec, folder)
+            future.add_done_callback(lambda done: _worker_stopped(done, folder))
+        return run_id
+
+    def _get_pool(self):
+        if self._pool is None:
+            self._pool = ProcessPoolExecutor(self.workers)
+        return self._pool
+
+    def status(self, run_id):
+        """{id, state, created, started, finished, error}"""
+        return _read_json(os.path.join(self._path(run_id), "status.json"))
+
+    def spec(self, run_id):
+        return _read_json(os.path.join(self._path(run_id), "spec.json"))
+
+    def list_runs(self):
+        """The status of every run, newest first."""
+        runs = []
+        for name in os.listdir(self.folder):
+            path = os.path.join(self.folder, name, "status.json")
+            if _ID.fullmatch(name) and os.path.exists(path):
+                runs.append(_read_json(path))
+        return sorted(runs, key=lambda run: run.get("created", ""), reverse=True)
+
+    def statistics(self, run_id):
+        return _read_json(self._done(run_id, "statistics.json"))
+
+    def trades(self, run_id, symbol=None):
+        """The trade list, or one symbol's trades."""
+        trades = _load_trades(self._done(run_id, "trades.csv"))
+        return trades if symbol is None else trades[trades[C.SYMBOL] == symbol]
+
+    def equity(self, run_id):
+        return _load_series(self._done(run_id, "equity.csv"))
+
+    def universe(self, run_id):
+        """The universe frame, or None if the run had none."""
+        path = self._done(run_id, "universe.csv")
+        return pd.read_csv(path, index_col=0, parse_dates=True) if os.path.exists(path) else None
+
+    def close(self):
+        if self._pool is not None:
+            self._pool.shutdown()
+            self._pool = None
+
+    def _path(self, run_id):
+        # the id goes into a path, so only ids this service makes are let through
+        if not _ID.fullmatch(run_id or "") or not os.path.isdir(os.path.join(self.folder, run_id)):
+            raise RunNotFound(run_id)
+        return os.path.join(self.folder, run_id)
+
+    def _done(self, run_id, name):
+        state = self.status(run_id)["state"]
+        if state != DONE:
+            raise RunNotDone(f"run {run_id} is {state}")
+        return os.path.join(self._path(run_id), name)
+
+
+def _check(spec):
+    """The spec with defaults and every Settings field filled in, or ValueError."""
+    if not isinstance(spec, dict):
+        raise ValueError("the spec must be a JSON object")
+    strategy = _strategy(spec.get("strategy"))
+    settings = Settings(**(spec.get("settings") or {}))
+    params = spec.get("params") or {}
+    for name in params:
+        if not hasattr(strategy, name) or callable(getattr(strategy, name)):
+            raise ValueError(f"'{name}' is not an attribute of {strategy.__name__}")
+    data = spec.get("data") or {}
+    try:
+        ReaderFactory(data.get("reader"), data.get("path"))
+    except Exception as error:
+        raise ValueError(f"can't read the data {data}: {error}") from error
+    return {"strategy": spec["strategy"], "settings": asdict(settings), "params": params, "data": data}
+
+
+def _strategy(path):
+    module, _, name = (path or "").partition(":")
+    try:
+        return getattr(importlib.import_module(module), name)
+    except (ImportError, AttributeError, ValueError) as error:
+        raise ValueError(f"no strategy {path!r}, give it as module:Class") from error
+
+
+def _execute(spec, folder):
+    """Runs one spec and saves the result in folder. Runs in a worker process."""
+    _set_status(folder, RUNNING, started=_now())
+    try:
+        strategy = _strategy(spec["strategy"])
+        run = strategy(strategy.__name__, settings=Settings(**spec["settings"]))
+        for name, value in spec["params"].items():
+            setattr(run, name, value)
+        result = run.run(ReaderFactory(spec["data"]["reader"], spec["data"]["path"]))
+
+        result.trade_list.to_csv(os.path.join(folder, "trades.csv"), index=False)
+        result.portfolio.equity_curve.rename_axis(C.DATE).to_csv(os.path.join(folder, "equity.csv"))
+        # to_json writes NaN and inf as null
+        _write_json(os.path.join(folder, "statistics.json"),
+                    json.loads(result.statistics.summary.to_json()))
+        if result.universe is not None:
+            result.universe.to_csv(os.path.join(folder, "universe.csv"))
+        _set_status(folder, DONE, finished=_now())
+    except Exception:
+        _set_status(folder, FAILED, finished=_now(), error=traceback.format_exc())
+
+
+def _worker_stopped(future, folder):
+    # _execute catches its own errors, so this is a worker that died (out of memory, killed)
+    if not future.cancelled() and future.exception() is not None:
+        _set_status(folder, FAILED, finished=_now(), error=f"the worker stopped: {future.exception()!r}")
+
+
+# a finished run doesn't change, so what is read from it can be kept
+@lru_cache(maxsize=32)
+def _load_trades(path):
+    return pd.read_csv(path, parse_dates=[C.DATE_ENTRY])
+
+
+@lru_cache(maxsize=32)
+def _load_series(path):
+    return pd.read_csv(path, index_col=0, parse_dates=True).iloc[:, 0]
+
+
+def _set_status(folder, state, **fields):
+    path = os.path.join(folder, "status.json")
+    status = _read_json(path) if os.path.exists(path) else {}
+    _write_json(path, {**status, "state": state, **fields})
+
+
+def _write_json(path, value):
+    # write then rename, so a reader never sees half a file
+    temporary = f"{path}.{os.getpid()}.tmp"
+    with open(temporary, "w") as file:
+        json.dump(value, file, indent=1)
+    os.replace(temporary, path)
+
+
+def _read_json(path):
+    with open(path) as file:
+        return json.load(file)
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")

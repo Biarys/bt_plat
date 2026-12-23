@@ -55,8 +55,18 @@ and link under the chart). Data comes from `/api/symbols` and `/api/bars/<symbol
 
 ```bash
 uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
-uv run python -m unittest Tests.test_api
+uv run python -m unittest Tests.test_api Tests.test_runs
 ```
+
+Runs from the page go through [Middleware/runs.py](Middleware/runs.py) (`RunService`), not
+`Backtest.run` in the request: `POST /api/runs` `{strategy, settings, params}` saves a spec and
+queues it in a process pool (`BT_WORKERS`, default 2; 0 runs inside the request), and returns
+the id at once. The worker writes `runs/<id>/` (gitignored, `BT_RUNS`): `spec.json`,
+`status.json` (queued, running, done or failed with the traceback), `trades.csv`, `equity.csv`,
+`statistics.json`. `GET /api/runs/<id>` gives the status and statistics, `/trades?symbol=` and
+`/equity` the rest. Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
+State is on disk so every server process sees it; on start, runs left queued or running are
+marked failed. `/chart?symbol=&run=` draws a run's trades as markers.
 
 ## Architecture
 

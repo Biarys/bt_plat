@@ -16,6 +16,13 @@
         <select id="symbol" class="form-control"></select>
         <span id="status" class="ml-3 text-muted"></span>
     </div>
+    <div class="form-inline my-2">
+        <label for="strategy" class="mr-2">Strategy</label>
+        <select id="strategy" class="form-control"></select>
+        <button id="run" class="btn btn-primary ml-2">Run</button>
+        <span id="run-status" class="ml-3 text-muted"></span>
+    </div>
+    <div id="hover" class="small text-muted mb-1">&nbsp;</div>
     <div id="chart"></div>
     <p class="small text-muted mt-2">
         Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
@@ -35,8 +42,118 @@
     const volume = chart.addSeries(LightweightCharts.HistogramSeries, { priceFormat: { type: "volume" } }, 1);
     chart.panes()[1].setHeight(120);
 
+    const markers = LightweightCharts.createSeriesMarkers(candles, []);
+
     const select = document.getElementById("symbol");
     const status = document.getElementById("status");
+    const strategySelect = document.getElementById("strategy");
+    const runButton = document.getElementById("run");
+    const runStatus = document.getElementById("run-status");
+    const hover = document.getElementById("hover");
+    // marker texts by bar time, shown for the bar under the cursor. Labels on the chart pile up
+    let markerTexts = new Map();
+    // the run whose trades are drawn, kept in ?run= with the symbol
+    let runId = new URLSearchParams(location.search).get("run");
+    let runDone = false;
+
+    function keepInUrl() {
+        const params = new URLSearchParams({ symbol: select.value });
+        if (runId) params.set("run", runId);
+        history.replaceState(null, "", `?${params}`);
+    }
+
+    const money = value => value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+    // an entry marker and, once closed, an exit marker. Longs buy below the bar and sell above.
+    // text isn't drawn, it is shown in #hover
+    function tradeMarkers(trade) {
+        const long = trade.direction === "Long";
+        const entry = {
+            time: trade.entry_time,
+            position: long ? "belowBar" : "aboveBar",
+            shape: long ? "arrowUp" : "arrowDown",
+            color: long ? UP : DOWN,
+            text: `${long ? "Buy" : "Short"} ${trade.shares} @ ${trade.entry_price}`,
+        };
+        if (trade.exit_time === null) return [entry];
+        return [entry, {
+            time: trade.exit_time,
+            position: long ? "aboveBar" : "belowBar",
+            shape: long ? "arrowDown" : "arrowUp",
+            color: long ? DOWN : UP,
+            text: `${long ? "Sell" : "Cover"} @ ${trade.exit_price} (${trade.profit >= 0 ? "+" : ""}${money(trade.profit)})`,
+        }];
+    }
+
+    async function showTrades() {
+        markerTexts = new Map();
+        if (!runId || !select.value) { markers.setMarkers([]); return; }
+        const trades = await getJson(`/api/runs/${runId}/trades?symbol=${encodeURIComponent(select.value)}`);
+        const all = trades.flatMap(tradeMarkers);
+        // markers must be in time order. Dates as YYYY-MM-DD and seconds both sort this way
+        all.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+        for (const marker of all) {
+            markerTexts.set(marker.time, [...(markerTexts.get(marker.time) || []), marker.text]);
+        }
+        markers.setMarkers(all.map(({ text, ...marker }) => marker));
+        return trades.length;
+    }
+
+    // the crosshair gives daily times as {year, month, day}
+    const timeKey = time => typeof time === "object"
+        ? `${time.year}-${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}` : time;
+
+    chart.subscribeCrosshairMove(param => {
+        const texts = param.time === undefined ? null : markerTexts.get(timeKey(param.time));
+        hover.textContent = texts ? `${timeKey(param.time)}: ${texts.join(", ")}` : "\u00a0";
+    });
+
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    // waits for the run to finish, then draws its trades
+    async function follow(id) {
+        runId = id;
+        runDone = false;
+        keepInUrl();
+        markers.setMarkers([]);
+        while (true) {
+            const run = await getJson(`/api/runs/${id}`);
+            if (runId !== id) return;   // another run was started meanwhile
+            if (run.state === "failed") {
+                runStatus.textContent = `Run ${id} failed`;
+                runStatus.title = run.error || "";
+                return;
+            }
+            if (run.state === "done") {
+                runDone = true;
+                const all = run.statistics.All;
+                const count = await showTrades();
+                runStatus.textContent = `Run ${id}: net profit ${money(all["Net profit"])}, ` +
+                    `${count} trades on ${select.value}`;
+                runStatus.title = "";
+                return;
+            }
+            runStatus.textContent = `Run ${id} is ${run.state}...`;
+            await sleep(1000);
+        }
+    }
+
+    async function startRun() {
+        runButton.disabled = true;
+        try {
+            const response = await fetch("/api/runs", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ strategy: strategySelect.value }),
+            });
+            if (!response.ok) throw new Error(`${response.status}`);
+            await follow((await response.json()).id);
+        } catch (error) {
+            runStatus.textContent = `Could not run: ${error.message}`;
+        } finally {
+            runButton.disabled = false;
+        }
+    }
 
     async function getJson(url) {
         const response = await fetch(url);
@@ -55,8 +172,12 @@
                 color: (bar.close >= bar.open ? UP : DOWN) + "80",
             })));
             chart.timeScale().fitContent();
-            history.replaceState(null, "", `?symbol=${encodeURIComponent(symbol)}`);
+            keepInUrl();
             status.textContent = `${bars.length} bars`;
+            if (runId && runDone) {
+                const count = await showTrades();
+                runStatus.textContent = `Run ${runId}: ${count} trades on ${symbol}`;
+            }
         } catch (error) {
             status.textContent = `Could not load ${symbol}: ${error.message}`;
         }
@@ -68,8 +189,12 @@
         const wanted = new URLSearchParams(location.search).get("symbol");
         if (symbols.includes(wanted)) select.value = wanted;
         select.addEventListener("change", () => show(select.value));
-        if (symbols.length) show(select.value);
-        else status.textContent = "No symbols in the data folder";
+        if (!symbols.length) { status.textContent = "No symbols in the data folder"; return; }
+        await show(select.value);
+
+        for (const name of await getJson("/api/strategies")) strategySelect.add(new Option(name, name));
+        runButton.addEventListener("click", startRun);
+        if (runId) follow(runId).catch(error => { runStatus.textContent = `Could not load run ${runId}: ${error.message}`; });
     }
 
     start().catch(error => { status.textContent = `Could not load the symbols: ${error.message}`; });

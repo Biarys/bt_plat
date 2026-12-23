@@ -1,0 +1,124 @@
+"""
+Checks Middleware/runs.py: a run is saved and read back as the strategy gave it, a failing run
+keeps its error, bad specs are refused, and runs left by a stopped server are marked failed.
+
+Run from the repo root:
+    python -m unittest Tests.test_runs
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+
+import pandas as pd
+
+sys.path.append(sys.path[0] + "/..")
+from Backtest import constants as C
+from Backtest.data_reader import ReaderFactory
+from Backtest.settings import Settings
+from main import StrategySMALong
+from Middleware.runs import RunNotDone, RunNotFound, RunService
+
+DATA = {"reader": "csv_files", "path": os.path.join("Tests", "MultiCharts", "data")}
+SPEC = {"strategy": "main:StrategySMALong", "settings": {"buy_on": "Open", "buy_delay": 1}, "data": DATA}
+
+
+class Broken(StrategySMALong):
+    def logic(self, current_asset, cond):
+        raise RuntimeError("broken on purpose")
+
+
+class TestRuns(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.mkdtemp()
+        cls.service = RunService(cls.folder, workers=0)
+        cls.run_id = cls.service.submit(SPEC)
+        cls.expected = StrategySMALong("x", settings=Settings(buy_on="Open", buy_delay=1)).run(
+            ReaderFactory(DATA["reader"], DATA["path"]))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.folder)
+
+    def test_a_run_is_saved_as_it_ran(self):
+        status = self.service.status(self.run_id)
+        self.assertEqual(status["state"], "done", status.get("error"))
+        trades = self.service.trades(self.run_id)
+        expected = self.expected.trade_list
+        self.assertEqual(len(trades), len(expected))
+        self.assertTrue((trades[C.DATE_ENTRY].values == expected[C.DATE_ENTRY].values).all())
+        pd.testing.assert_series_equal(trades[C.ENTRY_PRICE], expected[C.ENTRY_PRICE])
+        pd.testing.assert_series_equal(trades[C.DOLLAR_PROFIT], expected[C.DOLLAR_PROFIT])
+        self.assertEqual(len(self.service.trades(self.run_id, "AAPL")),
+                         (expected[C.SYMBOL] == "AAPL").sum())
+        pd.testing.assert_series_equal(self.service.equity(self.run_id), self.expected.portfolio.equity_curve,
+                                       check_names=False, check_freq=False, check_index_type=False)
+        self.assertAlmostEqual(self.service.statistics(self.run_id)["All"]["Net profit"],
+                               self.expected.statistics.summary.loc["Net profit", "All"])
+        self.assertIsNone(self.service.universe(self.run_id))
+
+    def test_the_spec_has_every_setting(self):
+        settings = self.service.spec(self.run_id)["settings"]
+        self.assertEqual(Settings(**settings), Settings(buy_on="Open", buy_delay=1))
+
+    def test_a_failing_run_keeps_its_error(self):
+        run_id = self.service.submit({**SPEC, "strategy": "Tests.test_runs:Broken"})
+        status = self.service.status(run_id)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("broken on purpose", status["error"])
+        with self.assertRaises(RunNotDone):
+            self.service.trades(run_id)
+
+    def test_bad_specs_are_refused(self):
+        before = len(os.listdir(self.folder))
+        for spec in ({**SPEC, "strategy": "main:Nope"},
+                     {**SPEC, "strategy": "nope"},
+                     {**SPEC, "settings": {"margin": 2}},
+                     {**SPEC, "params": {"logic": 1}},
+                     {**SPEC, "data": {"reader": "csv_files", "path": "no/such/folder"}}):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                self.service.submit(spec)
+        with self.assertRaises(TypeError):
+            self.service.submit({**SPEC, "settings": {"no_such_field": 1}})
+        self.assertEqual(len(os.listdir(self.folder)), before)
+
+    def test_unknown_ids_are_refused(self):
+        for run_id in ("0123456789ab", "../../etc", ""):
+            with self.subTest(run_id=run_id), self.assertRaises(RunNotFound):
+                self.service.status(run_id)
+
+    def test_runs_left_by_a_stopped_server_are_failed(self):
+        folder = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(folder, "aaaaaaaaaaaa"))
+            with open(os.path.join(folder, "aaaaaaaaaaaa", "status.json"), "w") as file:
+                json.dump({"id": "aaaaaaaaaaaa", "state": "running"}, file)
+            status = RunService(folder, workers=0).status("aaaaaaaaaaaa")
+            self.assertEqual(status["state"], "failed")
+            self.assertIn("interrupted", status["error"])
+        finally:
+            shutil.rmtree(folder)
+
+    def test_a_run_in_a_worker(self):
+        folder = tempfile.mkdtemp()
+        service = RunService(folder, workers=1)
+        try:
+            run_id = service.submit(SPEC)
+            for _ in range(300):
+                if service.status(run_id)["state"] in ("done", "failed"):
+                    break
+                time.sleep(0.2)
+            self.assertEqual(service.status(run_id)["state"], "done", service.status(run_id).get("error"))
+            self.assertEqual(len(service.trades(run_id)), len(self.expected.trade_list))
+            self.assertEqual(service.list_runs()[0]["id"], run_id)
+        finally:
+            service.close()
+            shutil.rmtree(folder)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -113,10 +113,13 @@ earlier items unblock or de-risk later ones.
 - [ ] **Server computes, client only renders.** Do not use KLineChart's/any chart library's
       built-in indicator engine for strategy indicators - feed precomputed series in as
       overlays so the chart can never disagree with the backtest.
-- [ ] **Signal markers from `build_trade_list`** - entry/exit price, date, direction already
-      exist per trade; map directly onto chart markers, no new plumbing needed.
-- [ ] **Add a real API layer** to `Middleware` (`/api/symbols` and `/api/bars` are done):
-      `/api/run` (returns a windowed `BacktestResult`), `/ws/stream`
+- [x] **Signal markers from `build_trade_list`**: the chart's Run button starts a run, and its
+      trades for the shown symbol are drawn as arrows. The trade under the cursor is written
+      above the chart, since labels on the chart pile up.
+- [x] **Run service** (`Middleware/runs.py`): `POST /api/runs` queues a run in a process pool and
+      returns its id at once; status, statistics, trades and equity are read from `runs/<id>/`.
+- [ ] **More of the API**: settings and params from the page, a list of past runs, an equity
+      pane, optimizer runs through the run service, `/ws/stream`
       for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the
       natural pub/sub bus between the live-trading process and web workers.
