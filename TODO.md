@@ -120,8 +120,10 @@ earlier items unblock or de-risk later ones.
       returns its id at once; status, statistics, trades and equity are read from `runs/<id>/`.
 - [x] **Settings and params form** on the chart page, from `/api/settings` and
       `/api/strategies/<name>`. A run in the URL fills it with that run's values.
-- [ ] **More of the API**: a list of past runs, an equity
-      pane, optimizer runs through the run service, `/ws/stream`
+- [x] **Equity pane and statistics table**: equity with the benchmark on a log scale, drawdown %,
+      and the summary statistics under the chart.
+- [ ] **More of the API**: a list of past runs, optimizer runs through the run service,
+      `/ws/stream`
       for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the
       natural pub/sub bus between the live-trading process and web workers.

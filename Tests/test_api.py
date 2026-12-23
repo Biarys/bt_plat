@@ -35,8 +35,9 @@ class TestApi(unittest.TestCase):
         response = cls.client.post("/api/runs", json={"strategy": "SMA long", "settings": {"buy_on": "Open", "buy_delay": 1}})
         assert response.status_code == 202, response.get_data(as_text=True)
         cls.run_id = response.get_json()["id"]
-        cls.expected = StrategySMALong("x", settings=Settings(buy_on="Open", buy_delay=1)).run(
-            ReaderFactory("csv_files", FOLDER)).trade_list
+        cls.result = StrategySMALong("x", settings=Settings(buy_on="Open", buy_delay=1)).run(
+            ReaderFactory("csv_files", FOLDER))
+        cls.expected = cls.result.trade_list
 
     @classmethod
     def tearDownClass(cls):
@@ -103,9 +104,24 @@ class TestApi(unittest.TestCase):
         self.assertGreater(len(still_open), 0)
 
     def test_equity(self):
-        equity = self.get(f"/api/runs/{self.run_id}/equity")
-        self.assertEqual(len(equity), len(pd.read_csv(os.path.join(self.runs, self.run_id, "equity.csv"))))
-        self.assertEqual(set(equity[0]), {"time", "value"})
+        equity = pd.DataFrame(self.get(f"/api/runs/{self.run_id}/equity"))
+        saved = pd.read_csv(os.path.join(self.runs, self.run_id, "equity.csv"))
+        self.assertEqual(set(equity), {"time", "value", "benchmark", "drawdown"})
+        self.assertEqual(equity["time"].tolist(), saved["Date"].str[:10].tolist())
+        for name, column in (("value", "Equity"), ("benchmark", "Benchmark"), ("drawdown", "Drawdown_pct")):
+            np.testing.assert_allclose(equity[name], saved[column], err_msg=name)
+
+    def test_statistics(self):
+        from Backtest.statistics import UNITS
+        statistics = self.get(f"/api/runs/{self.run_id}/statistics")
+        summary = self.result.statistics.summary
+        self.assertEqual(statistics["columns"], list(summary.columns))
+        self.assertEqual([row["name"] for row in statistics["rows"]], list(summary.index))
+        # a new statistic needs a unit, so the page can show it
+        self.assertEqual(set(summary.index) - set(UNITS), set())
+        row = next(row for row in statistics["rows"] if row["name"] == "Net profit")
+        self.assertEqual(row["unit"], "money")
+        self.assertAlmostEqual(row["values"]["All"], summary.loc["Net profit", "All"])
 
     def test_settings_are_the_dataclass(self):
         fields = {field["name"]: field for field in self.get("/api/settings")}

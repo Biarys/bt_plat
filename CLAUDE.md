@@ -69,9 +69,11 @@ Runs from the page go through [Middleware/runs.py](Middleware/runs.py) (`RunServ
 `Backtest.run` in the request: `POST /api/runs` `{strategy, settings, params}` saves a spec and
 queues it in a process pool (`BT_WORKERS`, default 2; 0 runs inside the request), and returns
 the id at once. The worker writes `runs/<id>/` (gitignored, `BT_RUNS`): `spec.json`,
-`status.json` (queued, running, done or failed with the traceback), `trades.csv`, `equity.csv`,
-`statistics.json`. `GET /api/runs/<id>` gives the status and statistics, `/trades?symbol=` and
-`/equity` the rest. Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
+`status.json` (queued, running, done or failed with the traceback), `trades.csv`, `equity.csv`
+(Equity, Benchmark, Drawdown_pct), `statistics.json` (infinity as "inf"). `GET /api/runs/<id>`
+gives the status and statistics, `/trades?symbol=`, `/equity` and `/statistics` (rows with a unit
+from `UNITS` in [Backtest/statistics.py](Backtest/statistics.py), which a new statistic needs) the
+rest. The chart adds equity and benchmark (log scale) and drawdown panes and a statistics table. Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers.
 The web app is a local, one-user interface to the backtester, so the page should in time offer
@@ -124,7 +126,7 @@ aggregate -> `Portfolio` -> `build_trade_list` -> `BacktestResult`.
    calculated from the trade list and the equity curve when first used: `summary` (All, Long,
    Short), `by_symbol`, `monthly`, `annual`, `monthly_table`, `drawdown`. `print(result.statistics)`
    shows the summary. Its `Benchmark` column buys the run's assets in equal parts on their first
-   close and holds them (fractional shares, no costs), and `Excess return` is All's total return
+   close and holds them (fractional shares, no costs), and `Excess CAGR` is All's CAGR
    minus the benchmark's; `statistics.benchmark` is its equity curve. `result.with_benchmark(prices)`
    gives the same statistics against one price Series, such as an index. Per-trade `MFE` and `MAE` are found in `_find_excursions`
    ([Backtest/processing.py](Backtest/processing.py)), because they need each asset's prices.

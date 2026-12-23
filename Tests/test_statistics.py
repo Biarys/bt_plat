@@ -328,8 +328,11 @@ class TestBenchmark(unittest.TestCase):
         self.assertAlmostEqual(summary.loc["Total return", "Benchmark"], 0.5)
         self.assertAlmostEqual(summary.loc["Max drawdown", "Benchmark"], -30)
         self.assertAlmostEqual(summary.loc["Time in market", "Benchmark"], 1)
-        # one share bought at 10 and sold at 12
-        self.assertAlmostEqual(summary.loc["Excess return", "All"], 0.02 - 0.5)
+        # one share bought at 10 and sold at 12: All's CAGR minus the benchmark's, per year
+        self.assertAlmostEqual(summary.loc["Total return", "All"], 0.02)
+        self.assertEqual(summary.loc["Excess CAGR", "All"],
+                         summary.loc["CAGR", "All"] - summary.loc["CAGR", "Benchmark"])
+        self.assertLess(summary.loc["Excess CAGR", "All"], 0)
         self.assertTrue(summary.loc["Net profit":, "Benchmark"].isna().all())
 
     def test_an_asset_that_starts_later_waits_as_cash(self):

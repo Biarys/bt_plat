@@ -6,7 +6,9 @@
         integrity="sha384-oqMcaI4Wk8y8LxBb5ZeIshGgv++WObZxJFlX2Q4YR6G15wDLNptTLuNelkiGmQzX"
         crossorigin="anonymous"></script>
 <style>
-    #chart { height: 70vh; min-height: 400px; }
+    #chart { height: 80vh; min-height: 560px; }
+    #statistics td, #statistics th { padding: 0.15rem 0.75rem; text-align: right; }
+    #statistics td:first-child, #statistics th:first-child { text-align: left; }
     #options .form-group { margin-right: 1rem; }
     #options label { font-size: 0.8rem; margin-bottom: 0; }
     #options input[type=number], #options select { width: 8rem; }
@@ -36,6 +38,10 @@
         Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
         Copyright (c) 2025 TradingView, Inc.
     </p>
+    <table id="statistics" class="table table-sm table-striped small w-auto" hidden>
+        <thead></thead>
+        <tbody></tbody>
+    </table>
 </div>
 <script>
     const UP = "#26a69a", DOWN = "#ef5350";
@@ -48,9 +54,33 @@
         upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN,
     }, 0);
     const volume = chart.addSeries(LightweightCharts.HistogramSeries, { priceFormat: { type: "volume" } }, 1);
-    chart.panes()[1].setHeight(120);
+    // pane sizes are shares of the chart's height. setHeight changes the shares of the others too
+    const SIZES = [6, 1, 2, 1];   // candles, volume, equity, drawdown
+    const sizePanes = () => chart.panes().forEach((pane, i) => pane.setStretchFactor(SIZES[i]));
+    sizePanes();
 
     const markers = LightweightCharts.createSeriesMarkers(candles, []);
+
+    // the run's equity, on a log scale since the benchmark can be many times larger, and its
+    // drawdown in %. Their panes are made with the first run, so a page without one has none
+    const EQUITY = "#2962ff", BENCHMARK = "#9e9e9e";
+    const WHOLE = { type: "price", precision: 0, minMove: 1 };
+    let equitySeries = null, benchmarkSeries = null, drawdownSeries = null;
+
+    function makeRunPanes() {
+        equitySeries = chart.addSeries(LightweightCharts.LineSeries,
+            { color: EQUITY, lineWidth: 2, title: "Equity", priceLineVisible: false, priceFormat: WHOLE }, 2);
+        benchmarkSeries = chart.addSeries(LightweightCharts.LineSeries,
+            { color: BENCHMARK, lineWidth: 1, title: "Benchmark", priceLineVisible: false, priceFormat: WHOLE }, 2);
+        equitySeries.priceScale().applyOptions({ mode: LightweightCharts.PriceScaleMode.Logarithmic });
+        drawdownSeries = chart.addSeries(LightweightCharts.BaselineSeries, {
+            baseValue: { type: "price", price: 0 },
+            bottomLineColor: DOWN, bottomFillColor1: DOWN + "66", bottomFillColor2: DOWN + "22",
+            topLineColor: DOWN, topFillColor1: "transparent", topFillColor2: "transparent",
+            lineWidth: 1, title: "Drawdown", priceFormat: { type: "percent" }, priceLineVisible: false,
+        }, 3);
+        sizePanes();
+    }
 
     const select = document.getElementById("symbol");
     const status = document.getElementById("status");
@@ -184,6 +214,59 @@
         }
     }
 
+    const statisticsTable = document.getElementById("statistics");
+
+    function formatStatistic(value, unit) {
+        if (value === null || value === undefined) return "";
+        if (value === "inf") return "\u221e";
+        if (value === "-inf") return "-\u221e";
+        switch (unit) {
+            case "money": return value.toLocaleString(undefined, { style: "currency", currency: "USD" });
+            case "pct": return `${(value * 100).toFixed(2)}%`;
+            case "count": return Math.round(value).toLocaleString();
+            case "days": return `${value.toFixed(1)} days`;
+            default: return value.toFixed(2);
+        }
+    }
+
+    function showStatistics({ columns, rows }) {
+        const head = document.createElement("tr");
+        for (const name of ["", ...columns]) head.append(Object.assign(document.createElement("th"), { textContent: name }));
+        statisticsTable.tHead.replaceChildren(head);
+        statisticsTable.tBodies[0].replaceChildren(...rows.map(row => {
+            const tr = document.createElement("tr");
+            tr.dataset.name = row.name;
+            tr.append(Object.assign(document.createElement("td"), { textContent: row.name }));
+            for (const column of columns) {
+                const value = row.values[column];
+                const cell = Object.assign(document.createElement("td"), { textContent: formatStatistic(value, row.unit) });
+                if (value === "-inf" || (typeof value === "number" && value < 0)) cell.className = "text-danger";
+                tr.append(cell);
+            }
+            return tr;
+        }));
+        statisticsTable.hidden = false;
+    }
+
+    // the whole run's results: they don't change with the symbol
+    async function showRunResult(id) {
+        const [equity, statistics] = await Promise.all(
+            [getJson(`/api/runs/${id}/equity`), getJson(`/api/runs/${id}/statistics`)]);
+        if (runId !== id) return;
+        if (!equitySeries) makeRunPanes();
+        equitySeries.setData(equity.map(point => ({ time: point.time, value: point.value })));
+        benchmarkSeries.setData(equity.filter(point => "benchmark" in point)
+            .map(point => ({ time: point.time, value: point.benchmark })));
+        drawdownSeries.setData(equity.filter(point => "drawdown" in point)
+            .map(point => ({ time: point.time, value: point.drawdown * 100 })));
+        showStatistics(statistics);
+    }
+
+    function clearRunResult() {
+        for (const series of [equitySeries, benchmarkSeries, drawdownSeries]) series?.setData([]);
+        statisticsTable.hidden = true;
+    }
+
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
     // waits for the run to finish, then draws its trades
@@ -192,6 +275,7 @@
         runDone = false;
         keepInUrl();
         markers.setMarkers([]);
+        clearRunResult();
         while (true) {
             const run = await getJson(`/api/runs/${id}`);
             if (runId !== id) return;   // another run was started meanwhile
@@ -203,7 +287,7 @@
             if (run.state === "done") {
                 runDone = true;
                 const all = run.statistics.All;
-                const count = await showTrades();
+                const [count] = await Promise.all([showTrades(), showRunResult(id)]);
                 runStatus.textContent = `Run ${id}: net profit ${money(all["Net profit"])}, ` +
                     `${count} trades on ${select.value}`;
                 runStatus.title = "";

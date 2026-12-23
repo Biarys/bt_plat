@@ -14,8 +14,10 @@ Each run gets a folder, runs/<id>/:
     spec.json        the spec, with every Settings field filled in
     status.json      state (queued, running, done, failed), times and the error
     trades.csv       result.trade_list
-    equity.csv       the equity curve
-    statistics.json  statistics.summary, a dict per column (All, Long, Short, Benchmark)
+    equity.csv       Equity, Benchmark (statistics.benchmark) and Drawdown_pct
+                     (statistics.drawdown), by date. Runs saved before have only Equity
+    statistics.json  statistics.summary, a dict per column (All, Long, Short, Benchmark).
+                     Infinity is saved as the text "inf" or "-inf", NaN as null
     universe.csv     the universe, if the run had one
 
 The state is kept on disk, not in memory, so every process of the server sees the same runs.
@@ -34,6 +36,7 @@ from dataclasses import asdict
 from datetime import datetime
 from functools import lru_cache
 
+import numpy as np
 import pandas as pd
 
 from Backtest import constants as C
@@ -120,7 +123,8 @@ class RunService:
         return trades if symbol is None else trades[trades[C.SYMBOL] == symbol]
 
     def equity(self, run_id):
-        return _load_series(self._done(run_id, "equity.csv"))
+        """DataFrame by date: Equity, and Benchmark and Drawdown_pct if the run saved them."""
+        return _load_frame(self._done(run_id, "equity.csv"))
 
     def universe(self, run_id):
         """The universe frame, or None if the run had none."""
@@ -219,10 +223,11 @@ def _execute(spec, folder):
         result = run.run(ReaderFactory(spec["data"]["reader"], spec["data"]["path"]))
 
         result.trade_list.to_csv(os.path.join(folder, "trades.csv"), index=False)
-        result.portfolio.equity_curve.rename_axis(C.DATE).to_csv(os.path.join(folder, "equity.csv"))
-        # to_json writes NaN and inf as null
-        _write_json(os.path.join(folder, "statistics.json"),
-                    json.loads(result.statistics.summary.to_json()))
+        statistics = result.statistics
+        equity = pd.DataFrame({"Equity": result.portfolio.equity_curve, "Benchmark": statistics.benchmark,
+                               "Drawdown_pct": statistics.drawdown["Drawdown_pct"]})
+        equity.rename_axis(C.DATE).to_csv(os.path.join(folder, "equity.csv"))
+        _write_json(os.path.join(folder, "statistics.json"), _summary_json(statistics.summary))
         if result.universe is not None:
             result.universe.to_csv(os.path.join(folder, "universe.csv"))
         _set_status(folder, DONE, finished=_now())
@@ -243,8 +248,20 @@ def _load_trades(path):
 
 
 @lru_cache(maxsize=32)
-def _load_series(path):
-    return pd.read_csv(path, index_col=0, parse_dates=True).iloc[:, 0]
+def _load_frame(path):
+    return pd.read_csv(path, index_col=0, parse_dates=True)
+
+
+def _summary_json(summary):
+    """summary as {column: {statistic: value}}. JSON has no NaN or infinity: NaN is null and
+    infinity "inf" or "-inf", e.g. the profit factor of a run without losses."""
+    def value(number):
+        if pd.isna(number):
+            return None
+        if np.isinf(number):
+            return "inf" if number > 0 else "-inf"
+        return float(number)
+    return {column: {name: value(number) for name, number in summary[column].items()} for column in summary}
 
 
 def _set_status(folder, state, **fields):

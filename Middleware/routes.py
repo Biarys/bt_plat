@@ -9,6 +9,7 @@ from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from . import app
 from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
+from Backtest.statistics import UNITS
 from .runs import RunNotDone, RunNotFound, RunService, _strategy, strategy_params
 
 # where the chart reads prices from: a ReaderFactory type and its path. Set BT_READER and BT_DATA
@@ -247,6 +248,28 @@ def run_trades(run_id):
 
 @app.route("/api/runs/<run_id>/equity")
 def run_equity(run_id):
-    """The run's portfolio value at each bar's close: [{time, value}]."""
+    """
+    The run's portfolio value at each bar's close: [{time, value, benchmark, drawdown}]. benchmark
+    is the equity of buying and holding the run's assets, drawdown the fall from the highest
+    equity so far as a fraction (-0.2 is 20% down). Runs saved before these were added lack them.
+    """
     equity = _runs().equity(run_id)
-    return jsonify([{"time": time, "value": float(value)} for time, value in zip(_times(equity.index), equity)])
+    columns = {"value": "Equity", "benchmark": "Benchmark", "drawdown": "Drawdown_pct"}
+    values = {name: equity[column].astype(float).tolist() for name, column in columns.items() if column in equity}
+    return jsonify([{"time": time, **{name: column[i] for name, column in values.items()}}
+                    for i, time in enumerate(_times(equity.index))])
+
+
+@app.route("/api/runs/<run_id>/statistics")
+def run_statistics(run_id):
+    """
+    The summary statistics for a table: {columns, rows: [{name, unit, values: {column: value}}]}
+    in the summary's order. unit is money, pct (a fraction), ratio, count or days. A value is
+    null when unknown, and "inf" or "-inf" when infinite.
+    """
+    statistics = _runs().statistics(run_id)
+    columns = list(statistics)
+    names = list(statistics[columns[0]]) if columns else []
+    rows = [{"name": name, "unit": UNITS.get(name), "values": {column: statistics[column].get(name) for column in columns}}
+            for name in names]
+    return jsonify(columns=columns, rows=rows)

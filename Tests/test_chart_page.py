@@ -178,6 +178,38 @@ class TestChartPage(unittest.TestCase):
         self.assertEqual(self.page.evaluate("markers.markers().length"), self.marker_count("AAPL", self.run_id))
         self.assertEqual(self.query(), {"symbol": "AAPL", "run": self.run_id})
 
+    def test_equity_and_statistics(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        equity = self.api(f"/api/runs/{self.run_id}/equity")
+        lengths = "[equitySeries, benchmarkSeries, drawdownSeries].map(series => series.data().length)"
+        self.assertEqual(self.page.evaluate(lengths), [len(equity)] * 3)
+        self.assertAlmostEqual(self.page.evaluate("drawdownSeries.data().at(-1).value"), equity[-1]["drawdown"] * 100)
+        self.assertEqual(self.page.evaluate("chart.panes().length"), 4)
+
+        statistics = {row["name"]: row["values"]["All"] for row in self.api(f"/api/runs/{self.run_id}/statistics")["rows"]}
+        net_profit = self.page.locator('#statistics tr[data-name="Net profit"] td').nth(1).text_content()
+        self.assertEqual(net_profit, f"${statistics['Net profit']:,.2f}")
+        win_rate = self.page.locator('#statistics tr[data-name="Win rate"] td').nth(1).text_content()
+        self.assertEqual(win_rate, f"{statistics['Win rate'] * 100:.2f}%")
+        self.assertIn("text-danger", self.page.locator('#statistics tr[data-name="Max drawdown"] td').nth(1)
+                      .get_attribute("class"))
+
+        # the run's results don't depend on the symbol
+        self.page.select_option("#symbol", "JPM")
+        self.wait_for_text("#run-status", "trades on JPM")
+        self.assertEqual(self.page.evaluate(lengths), [len(equity)] * 3)
+
+    def test_a_new_run_clears_the_old_results(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        self.page.select_option("#strategy", "Broken")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "failed")
+        lengths = "[equitySeries, benchmarkSeries, drawdownSeries].map(series => series.data().length)"
+        self.assertEqual(self.page.evaluate(lengths), [0, 0, 0])
+        self.assertTrue(self.page.locator("#statistics").is_hidden())
+
     def test_changing_symbol_after_a_run(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
         self.wait_for_text("#run-status", "net profit")

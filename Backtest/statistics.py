@@ -5,6 +5,19 @@ from Backtest import constants as C
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+# what each statistic in summary is measured in, for showing it: money ($), pct (a fraction, 0.1 is
+# 10%), ratio, count or days. A new statistic needs an entry here
+UNITS = {
+    "Final equity": "money", "Total return": "pct", "CAGR": "pct", "Sharpe": "ratio", "Sortino": "ratio",
+    "Max drawdown": "money", "Max drawdown pct": "pct", "Longest drawdown days": "days",
+    "Time in market": "pct", "Net profit": "money", "Gross profit": "money", "Gross loss": "money",
+    "Profit factor": "ratio", "Open profit": "money", "Fees": "money", "Trades": "count",
+    "Open trades": "count", "Winning trades": "count", "Losing trades": "count", "Win rate": "pct",
+    "Average trade": "money", "Average win": "money", "Average loss": "money", "Win/loss ratio": "ratio",
+    "Largest win": "money", "Largest loss": "money", "Average days held": "days", "Average MFE": "money",
+    "Average MAE": "money", "Excess CAGR": "pct",
+}
+
 
 class Statistics:
     """
@@ -18,8 +31,9 @@ class Statistics:
     - monthly_table: monthly returns, a row per year and a column per month
     - drawdown:      distance of equity from its highest value so far, in $ and as a fraction
     - benchmark:     equity of buying and holding benchmark_close, see _buy_and_hold. Its
-                     equity statistics are the Benchmark column of summary, and "Excess return"
-                     is the total return of All minus the benchmark's. None without benchmark_close
+                     equity statistics are the Benchmark column of summary, and "Excess CAGR"
+                     is the CAGR of All minus the benchmark's, a yearly difference that stays
+                     readable over long runs. None without benchmark_close
 
     Trades that are still open count in the equity curve, but not in the trade statistics, except
     for "Open trades" and "Open profit". Trades skipped because cash ran short don't count.
@@ -50,8 +64,8 @@ class Statistics:
             monthly = _periods(self.benchmark, start_amount, "M")
             self.summary["Benchmark"] = pd.Series(
                 _equity_statistics(self.benchmark, drawdown, monthly, held, start_amount), dtype=float)
-            self.summary.loc["Excess return", "All"] = (
-                self.summary.loc["Total return", "All"] - self.summary.loc["Total return", "Benchmark"])
+            self.summary.loc["Excess CAGR", "All"] = (
+                self.summary.loc["CAGR", "All"] - self.summary.loc["CAGR", "Benchmark"])
         by_symbol = {symbol: _trade_statistics(group) for symbol, group in trades.groupby(C.SYMBOL)}
         self.by_symbol = pd.DataFrame.from_dict(
             by_symbol, orient="index", columns=list(_trade_statistics(trades)), dtype=float)

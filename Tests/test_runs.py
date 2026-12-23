@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 
+import numpy as np
 import pandas as pd
 
 sys.path.append(sys.path[0] + "/..")
@@ -55,8 +56,13 @@ class TestRuns(unittest.TestCase):
         pd.testing.assert_series_equal(trades[C.DOLLAR_PROFIT], expected[C.DOLLAR_PROFIT])
         self.assertEqual(len(self.service.trades(self.run_id, "AAPL")),
                          (expected[C.SYMBOL] == "AAPL").sum())
-        pd.testing.assert_series_equal(self.service.equity(self.run_id), self.expected.portfolio.equity_curve,
-                                       check_names=False, check_freq=False, check_index_type=False)
+        equity = self.service.equity(self.run_id)
+        statistics = self.expected.statistics
+        for column, expected in (("Equity", self.expected.portfolio.equity_curve),
+                                 ("Benchmark", statistics.benchmark),
+                                 ("Drawdown_pct", statistics.drawdown["Drawdown_pct"])):
+            pd.testing.assert_series_equal(equity[column], expected, check_names=False, check_freq=False,
+                                           check_index_type=False, obj=column)
         self.assertAlmostEqual(self.service.statistics(self.run_id)["All"]["Net profit"],
                                self.expected.statistics.summary.loc["Net profit", "All"])
         self.assertIsNone(self.service.universe(self.run_id))
@@ -87,6 +93,12 @@ class TestRuns(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.service.submit({**SPEC, "settings": {"no_such_field": 1}})
         self.assertEqual(len(os.listdir(self.folder)), before)
+
+    def test_infinity_is_saved_as_text(self):
+        from Middleware.runs import _summary_json
+        summary = pd.DataFrame({"All": {"Profit factor": np.inf, "Sharpe": np.nan, "Net profit": 5.0}})
+        self.assertEqual(_summary_json(summary),
+                         {"All": {"Profit factor": "inf", "Sharpe": None, "Net profit": 5.0}})
 
     def test_strategy_params(self):
         from Middleware.runs import strategy_params
