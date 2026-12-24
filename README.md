@@ -1,4 +1,4 @@
-# bt_plat
+# Bitty Trader
 A comprehensive platform that includes backtest, real time trading, IB integration
 
 - Backtest folder contains all backtest logic where platform_core.py is the main file

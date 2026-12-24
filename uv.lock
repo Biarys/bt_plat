@@ -33,6 +33,45 @@ wheels = [
 ]
 
 [[package]]
+name = "bitty-trader"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "flask" },
+    { name = "h5py" },
+    { name = "ibapi" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pyspark" },
+    { name = "ta-lib" },
+    { name = "tables" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "openpyxl" },
+    { name = "playwright" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "flask", specifier = "==3.1.3" },
+    { name = "h5py", specifier = "==3.16.0" },
+    { name = "ibapi", specifier = "==9.81.1.post1" },
+    { name = "numpy", specifier = "==2.5.5" },
+    { name = "pandas", specifier = "==3.1.2" },
+    { name = "pyspark", specifier = "==4.3.0" },
+    { name = "ta-lib", specifier = "==0.8.4" },
+    { name = "tables", specifier = "==3.11.1" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "openpyxl", specifier = "==3.1.5" },
+    { name = "playwright", specifier = ">=1.66.1" },
+]
+
+[[package]]
 name = "blinker"
 version = "1.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -76,45 +115,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a9/ad/5893c297358ef49ab041205c1980bae05e87f44ce7d0a3da0228d119b02d/blosc2-4.17.0-cp315-cp315t-manylinux_2_28_x86_64.whl", hash = "sha256:fd4a0c644095634fe3aa73ffe5dc38a1ef2aff0cadb1fb522d371b485bbe8c9a", size = 7701359, upload-time = "2026-11-26T08:49:53.607Z" },
     { url = "https://files.pythonhosted.org/packages/cc/f8/c7988e64f1a556cbfbe24db2b487e06108928833ea9b4e5ebad66df43365/blosc2-4.17.0-cp315-cp315t-win_amd64.whl", hash = "sha256:949a8d44af94e6666488c485a0381c335ae8095b0f2b7e3a9e4656f5c55fa4a4", size = 5988366, upload-time = "2026-11-26T08:49:55.083Z" },
     { url = "https://files.pythonhosted.org/packages/5b/86/4143e0ddcb3879e3b2058fc819fef220d5f61e747b89db86da983a980de1/blosc2-4.17.0-cp315-cp315t-win_arm64.whl", hash = "sha256:622b2c6a817daf2d87819926942b408b3e6f15788795d7bfc3a08363a07f912b", size = 5162386, upload-time = "2026-11-26T08:49:56.464Z" },
-]
-
-[[package]]
-name = "bt-plat"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "flask" },
-    { name = "h5py" },
-    { name = "ibapi" },
-    { name = "numpy" },
-    { name = "pandas" },
-    { name = "pyspark" },
-    { name = "ta-lib" },
-    { name = "tables" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "openpyxl" },
-    { name = "playwright" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "flask", specifier = "==3.1.3" },
-    { name = "h5py", specifier = "==3.16.0" },
-    { name = "ibapi", specifier = "==9.81.1.post1" },
-    { name = "numpy", specifier = "==2.5.5" },
-    { name = "pandas", specifier = "==3.1.2" },
-    { name = "pyspark", specifier = "==4.3.0" },
-    { name = "ta-lib", specifier = "==0.8.4" },
-    { name = "tables", specifier = "==3.11.1" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "openpyxl", specifier = "==3.1.5" },
-    { name = "playwright", specifier = ">=1.66.1" },
 ]
 
 [[package]]

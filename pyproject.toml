@@ -1,5 +1,5 @@
 [project]
-name = "bt-plat"
+name = "bitty-trader"
 version = "0.1.0"
 description = "Vectorized backtesting platform with Interactive Brokers live trading"
 readme = "README.md"
