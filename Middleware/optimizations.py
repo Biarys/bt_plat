@@ -32,7 +32,7 @@ from Backtest.data_reader import ReaderFactory
 from Backtest.optimizer import grid_combinations, run_grid
 from Backtest.settings import Settings
 from .runs import (DONE, FAILED, QUEUED, RUNNING, JobFolder, _check, _check_param, _json_number, _now, _read_json,
-                   _set_status, strategy_params)
+                   _set_status, check_needs, strategy_params)
 from .strategy_code import load_strategy
 
 STOPPED = "stopped"
@@ -154,7 +154,7 @@ def _check_grid(spec):
     settings = {name: values for name, values in clean.items() if name in checked["settings"]}
     for combination in grid_combinations(settings):
         try:
-            Settings(**{**checked["settings"], **combination})
+            check_needs(strategy, Settings(**{**checked["settings"], **combination}))
         except (TypeError, ValueError) as error:
             changed = ", ".join(f"{name}={value}" for name, value in combination.items())
             raise ValueError(f"{changed}: {error}") from error

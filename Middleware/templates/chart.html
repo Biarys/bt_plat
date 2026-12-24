@@ -315,7 +315,7 @@
     });
 
     // one input per param or setting. Each keeps its default and type in data-*, see formValues
-    function addInput(box, kind, name, type, value, choices) {
+    function addInput(box, kind, name, type, value, choices, note) {
         const group = document.createElement("div");
         group.className = "form-group";
         const id = `${kind}-${name}`;
@@ -336,6 +336,10 @@
         const label = document.createElement("label");
         label.htmlFor = id;
         label.textContent = name;
+        if (note) {
+            label.title = input.title = note;
+            label.append(Object.assign(document.createElement("small"), { className: "text-muted", textContent: " \u24d8" }));
+        }
         group.append(label, input);
         box.append(group);
     }
@@ -1264,7 +1268,7 @@
 
         for (const name of await getJson("/api/strategies")) strategySelect.add(new Option(name, name));
         for (const field of await getJson("/api/settings")) {
-            addInput(settingsBox, "setting", field.name, field.type, field.default, field.choices);
+            addInput(settingsBox, "setting", field.name, field.type, field.default, field.choices, field.note);
         }
         strategySelect.addEventListener("change", async () => {
             closeRun();

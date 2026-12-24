@@ -10,7 +10,7 @@ from werkzeug.exceptions import HTTPException
 from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from . import app
-from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
+from Backtest.settings import ENGINES, POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
 from Backtest.statistics import UNITS, statistics_by_symbol
 from .optimizations import OptimizationService
 from .preview import chart_times as _times, preview, symbol_keys as _symbols
@@ -143,25 +143,26 @@ def strategies():
     return jsonify(sorted(current_app.config["BT_STRATEGIES"]))
 
 
-# Settings the form doesn't offer yet, and runs keep their defaults: Spark isn't needed for now (it
-# starts a local JVM per run and isn't faster on one machine), use_complete_candles_only is for
-# live trading
-_HIDDEN_SETTINGS = {"backtest_engine", "use_complete_candles_only"}
-# custom sizing needs a function, which the form can't give yet
-_CHOICES = {"position_size_type": [kind for kind in POSITION_SIZE_TYPES if kind != "custom"]}
+# the allowed values of settings that aren't a price column
+_CHOICES = {"position_size_type": list(POSITION_SIZE_TYPES), "backtest_engine": list(ENGINES)}
+# what the form says about a setting that needs something, or does nothing in a backtest
+_NOTES = {
+    "position_size_type": "custom needs a strategy that sets self.custom_stop_size",
+    "backtest_engine": "spark needs Java, and isn't faster on one computer. The preview always uses pandas",
+    "use_complete_candles_only": "for live trading, a backtest ignores it",
+}
 
 
 @app.route("/api/settings")
 def settings_fields():
-    """The Settings fields a run can set, in order: [{name, type, default, choices}]. type is
-    int, float, str or bool; choices lists the allowed values, or is null."""
+    """The Settings fields a run can set, in order: [{name, type, default, choices,
+    note}]. type is int, float, str or bool; choices lists the allowed values, or is null; note is a
+    text about the setting, or null."""
     fields = []
     for field in dataclasses.fields(Settings):
-        if field.name in _HIDDEN_SETTINGS:
-            continue
         choices = list(PRICE_COLUMNS) if field.name.endswith("_on") else _CHOICES.get(field.name)
         fields.append({"name": field.name, "type": field.type.__name__, "default": field.default,
-                       "choices": choices})
+                       "choices": choices, "note": _NOTES.get(field.name)})
     return jsonify(fields)
 
 

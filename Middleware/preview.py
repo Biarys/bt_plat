@@ -78,7 +78,8 @@ def calculate(spec, symbol):
         - signals: [{time, side, price}], oldest first. side is Buy, Sell, Short or Cover, on the
                    bar where the order fills
     """
-    spec = _check(spec)
+    # Spark would start a JVM for one symbol, and give the same result
+    spec = _check({**spec, "settings": {**(spec.get("settings") or {}), "backtest_engine": "pandas"}})
     strategy = load_strategy(spec["strategy"])
     run = strategy(strategy.__name__, settings=Settings(**spec["settings"]))
     for name, value in spec["params"].items():

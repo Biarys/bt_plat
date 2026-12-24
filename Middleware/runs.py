@@ -29,6 +29,7 @@ import json
 import multiprocessing
 import os
 import re
+import shutil
 import time
 import traceback
 import uuid
@@ -209,6 +210,16 @@ def _check_param(strategy, name, value, default):
         raise ValueError(f"{strategy.__name__}.{name} is {type(default).__name__}, got {value!r}")
 
 
+def check_needs(strategy, settings):
+    """Raises ValueError if the settings need something that is missing: a strategy with its own sizes, or Java."""
+    if settings.position_size_type == "custom" and strategy(strategy.__name__, settings=settings).custom_stop_size is None:
+        raise ValueError(f"position_size_type 'custom' needs sizes from the strategy, and {strategy.__name__} "
+                         f"doesn't set self.custom_stop_size in __init__")
+    # pyspark looks for Java in these two places
+    if settings.backtest_engine.lower() == "spark" and not (os.environ.get("JAVA_HOME") or shutil.which("java")):
+        raise ValueError("backtest_engine 'spark' needs Java, which isn't installed")
+
+
 def _check(spec):
     """The spec with defaults and every Settings field filled in, or ValueError."""
     if not isinstance(spec, dict):
@@ -221,6 +232,7 @@ def _check(spec):
         if name not in defaults:
             raise ValueError(f"'{name}' is not a param of {strategy.__name__}: {sorted(defaults)}")
         _check_param(strategy, name, value, defaults[name])
+    check_needs(strategy, settings)
     data = spec.get("data") or {}
     try:
         ReaderFactory(data.get("reader"), data.get("path"))

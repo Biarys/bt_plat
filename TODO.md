@@ -126,6 +126,7 @@ earlier items unblock or de-risk later ones.
 - [x] **Results by symbol** under a run, from `/api/runs/<id>/symbols`.
 - [x] **Compare runs** (`/compare`): equity, drawdown and statistics of up to 8 runs, checked under Past runs.
 - [x] **Page layout**: a top bar, the form in a side panel that can be hidden, and tabs under the chart.
+- [x] **Every setting in the form**: complete candles only, custom sizing and the Spark engine too.
 - [ ] **More of the API**: `/ws/stream` for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the
       natural pub/sub bus between the live-trading process and web workers.

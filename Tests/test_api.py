@@ -6,11 +6,13 @@ the request (BT_WORKERS=0).
 Run from the repo root:
     python -m unittest Tests.test_api
 """
+import dataclasses
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -23,6 +25,13 @@ from main import StrategySMALong
 from Middleware import app
 
 FOLDER = os.path.join("Tests", "MultiCharts", "data")
+
+
+class Sized(StrategySMALong):
+    """Puts 5% of equity into each trade."""
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
+        self.custom_stop_size = pd.Series(0.05, index=pd.date_range("1960-01-01", "2030-01-01"))
 
 
 class TestApi(unittest.TestCase):
@@ -151,8 +160,46 @@ class TestApi(unittest.TestCase):
             self.assertEqual(field["default"], getattr(defaults, name), name)
         self.assertEqual(fields["buy_on"]["choices"], ["Open", "High", "Low", "Close"])
         self.assertEqual(fields["buy_delay"]["type"], "int")
-        self.assertNotIn("custom", fields["position_size_type"]["choices"])
-        self.assertNotIn("backtest_engine", fields)
+        self.assertEqual(list(fields), [field.name for field in dataclasses.fields(Settings)])
+        self.assertEqual(fields["position_size_type"]["choices"], ["pct", "share", "amount", "custom"])
+        self.assertEqual(fields["backtest_engine"]["choices"], ["pandas", "spark"])
+        self.assertIn("live trading", fields["use_complete_candles_only"]["note"])
+
+    def post(self, url, **body):
+        response = self.client.post(url, json=body)
+        return response.status_code, response.get_json()
+
+    def test_custom_sizes(self):
+        settings = {"position_size_type": "custom"}
+        for url, body in (("/api/runs", {"settings": settings}),
+                          ("/api/optimizations", {"grid": {"position_size_type": ["pct", "custom"]}})):
+            with self.subTest(url=url):
+                status, answer = self.post(url, strategy="SMA long", **body)
+                self.assertEqual(status, 400)
+                self.assertIn("doesn't set self.custom_stop_size", answer["error"])
+
+        strategies = {"Sized": "Tests.test_api:Sized"}
+        with mock.patch.dict(app.config, BT_STRATEGIES=strategies):
+            status, answer = self.post("/api/runs", strategy="Sized", settings=settings)
+            self.assertEqual(status, 202, answer)
+            run = self.get(f"/api/runs/{answer['id']}")
+        self.assertEqual(run["state"], "done", run["error"] if run["state"] == "failed" else "")
+        expected = Sized("x", settings=Settings(**settings)).run(ReaderFactory("csv_files", FOLDER))
+        self.assertAlmostEqual(run["statistics"]["All"]["Net profit"], expected.statistics.summary.loc["Net profit", "All"])
+        self.assertNotEqual(run["statistics"]["All"]["Net profit"], 0)
+
+    def test_spark_needs_java(self):
+        body = {"strategy": "SMA long", "settings": {"backtest_engine": "spark"}}
+        with mock.patch.dict(os.environ), mock.patch("shutil.which", return_value=None):
+            os.environ.pop("JAVA_HOME", None)
+            status, answer = self.post("/api/runs", **body)
+            self.assertEqual(status, 400)
+            self.assertIn("needs Java", answer["error"])
+        # the preview doesn't use the engine
+        spark, pandas = (self.post("/api/preview", symbol="AAPL", strategy="SMA long", settings=settings)[1]
+                         for settings in (body["settings"], {}))
+        self.assertGreater(len(pandas["signals"]), 0)
+        self.assertEqual(spark, pandas)
 
     def test_strategy_params(self):
         self.assertEqual(self.get("/api/strategies/SMA long"), {"name": "SMA long", "params": [
