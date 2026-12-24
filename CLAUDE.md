@@ -78,6 +78,8 @@ monthly and yearly returns and trade histograms, drawn with Apache ECharts 6.1.0
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
 changed settings and a few statistics, shown under "Past runs", where a click opens a run.
+The trade list under a run is sortable, and a click zooms the chart to a trade. Tables like it come from `sortableTable`
+in [Middleware/static/common.js](Middleware/static/common.js), which holds what pages share.
 **Optimizer on the page**: `POST /api/optimizations` takes a run's body plus `grid` `{name: [values]}` (params
 or settings, at most 1000 combinations) and saves it in `runs/optimizations/<id>/`
 ([Middleware/optimizations.py](Middleware/optimizations.py)). One runs at a time, in a process of its own that uses

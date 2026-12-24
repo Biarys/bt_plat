@@ -244,6 +244,42 @@ class TestChartPage(unittest.TestCase):
         self.page.locator("#trade-returns").hover()
         self.page.wait_for_function("/trades, /.test(document.getElementById('trade-returns').textContent)")
 
+    def test_the_trade_list(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        trades = self.api(f"/api/runs/{self.run_id}/trades")
+        self.assertEqual(self.text("#trades-count"), f"({len(trades):,})")
+        rows = self.page.locator("#trades tbody tr:not(.more)")
+        self.assertEqual(rows.count(), 300)
+        self.page.click("#trades .more button")
+        self.assertEqual(rows.count(), min(600, len(trades)))
+
+        # highest profit first, then lowest
+        self.page.click("#trades th button:has-text('Profit')")
+        for pick in (max, min):
+            profit = pick(trade["profit"] for trade in trades)
+            self.assertEqual(rows.first.locator("td").nth(8).text_content().replace("$", ""), f"{profit:,.2f}")
+            self.page.click("#trades th button:has-text('Profit')")
+
+        # a click shows the trade, on another symbol too. The run stays
+        best = max((trade for trade in trades if trade["exit_time"] and trade["symbol"] != "AAPL"),
+                   key=lambda trade: trade["profit"])
+        rows.filter(has_text=best["symbol"]).filter(has_text=best["entry_time"]).first.locator("button").click()
+        self.wait_for_text("#run-status", f"trades on {best['symbol']}")
+        self.page.wait_for_function("bars => { const range = chart.timeScale().getVisibleLogicalRange();"
+                                    " return range.to - range.from < bars; }", arg=1000)
+        visible = self.page.evaluate("chart.timeScale().getVisibleRange()")
+        self.assertLess(visible["from"], best["entry_time"])
+        self.assertGreaterEqual(visible["to"], best["exit_time"])
+        self.assertEqual(self.query(), {"symbol": best["symbol"], "run": self.run_id})
+        self.assertEqual(self.page.locator("#trades tr.table-active").count(), 1)
+
+        self.page.check("#trades-shown-only")
+        count = sum(trade["symbol"] == best["symbol"] for trade in trades)
+        self.assertEqual(self.text("#trades-count"), f"({count:,})")
+        self.page.select_option("#symbol", "AAPL")
+        self.wait_for_text("#trades-count", f"^\\({sum(trade['symbol'] == 'AAPL' for trade in trades)}\\)$")
+
     def test_a_new_run_clears_the_old_results(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
         self.wait_for_text("#run-status", "net profit")

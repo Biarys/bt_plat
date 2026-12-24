@@ -29,8 +29,8 @@ def report(equity, trades, start_amount):
     days = pd.to_timedelta(closed[C.TRADE_DURATION]) / pd.Timedelta(days=1)
     return {
         "monthly": {"months": list(table.columns),
-                    "rows": [{"year": int(year), "values": _numbers(row)} for year, row in table.iterrows()]},
-        "yearly": [{"year": period.year, **dict(zip(yearly.columns, _numbers(row)))}
+                    "rows": [{"year": int(year), "values": numbers(row)} for year, row in table.iterrows()]},
+        "yearly": [{"year": period.year, **dict(zip(yearly.columns, numbers(row)))}
                    for period, row in yearly.iterrows()],
         "trade_returns": histogram(closed[C.PCT_PROFIT]),
         "days_held": histogram(days),
@@ -75,5 +75,6 @@ def _edge(i, width):
     return float(f"{i * width:.10g}")
 
 
-def _numbers(row):
+def numbers(row):
+    """A list for JSON, which has no NaN: it is None."""
     return [None if pd.isna(value) else float(value) for value in row]

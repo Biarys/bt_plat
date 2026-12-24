@@ -14,7 +14,7 @@ from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
 from Backtest.statistics import UNITS
 from .optimizations import OptimizationService
 from .preview import chart_times as _times, preview, symbol_keys as _symbols
-from .report import report
+from .report import numbers, report
 from .runs import RunNotDone, RunNotFound, RunService, strategy_params
 from .strategy_code import code_hash, load_strategy, version
 
@@ -300,9 +300,10 @@ def run_status(run_id):
 def run_trades(run_id):
     """
     The trades a run made, of one symbol with ?symbol=, oldest entry first:
-    [{symbol, direction, shares, entry_time, entry_price, exit_time, exit_price, profit}].
-    exit_time is null while a trade is open, and exit_price is then the last close. Times are
-    in the format of /api/bars. Entries skipped for lack of cash are left out.
+    [{symbol, direction, shares, entry_time, entry_price, exit_time, exit_price, profit,
+    return, days}]. exit_time is null while a trade is open, and exit_price is then the last close.
+    return is profit as a fraction of the entry's value, days how long it was held. Times are in
+    the format of /api/bars. Entries skipped for lack of cash are left out.
     """
     service = _runs()
     trades = service.trades(run_id, request.args.get("symbol"))
@@ -328,6 +329,8 @@ def run_trades(run_id):
         "exit_time": [None if still_open else time for still_open, time in zip(is_open, exits)],
         "exit_price": trades[C.EXIT_PRICE].astype(float).tolist(),
         "profit": trades[C.DOLLAR_PROFIT].astype(float).tolist(),
+        "return": numbers(trades[C.PCT_PROFIT]),
+        "days": numbers(pd.to_timedelta(trades[C.TRADE_DURATION]) / pd.Timedelta(days=1)),
     }
     return jsonify([dict(zip(columns, row)) for row in zip(*columns.values())])
 

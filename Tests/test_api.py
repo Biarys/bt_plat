@@ -104,6 +104,8 @@ class TestApi(unittest.TestCase):
         np.testing.assert_allclose(trades["entry_price"], expected[C.ENTRY_PRICE])
         np.testing.assert_allclose(trades["shares"], expected[C.WEIGHT])
         np.testing.assert_allclose(trades["profit"], expected[C.DOLLAR_PROFIT])
+        np.testing.assert_allclose(trades["return"], expected[C.PCT_PROFIT])
+        np.testing.assert_allclose(trades["days"], pd.to_timedelta(expected[C.TRADE_DURATION]) / pd.Timedelta(days=1))
         closed = expected[C.DATE_EXIT] != "Open"
         self.assertEqual(trades.loc[closed.values, "exit_time"].tolist(),
                          pd.to_datetime(expected.loc[closed, C.DATE_EXIT]).dt.strftime("%Y-%m-%d").tolist())

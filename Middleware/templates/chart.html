@@ -9,6 +9,7 @@
 <script src="https://unpkg.com/echarts@6.1.0/dist/echarts.common.min.js"
         integrity="sha384-Eocxm0VcwHzkU/WL/hiZUvWxg2ISrOO+xcgznp2yXB0nAUIgQUk+GcTHQ+v62nj9"
         crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='common.js') }}"></script>
 <style>
     /* side by side, or below each other if the window is narrow */
     #report-tables { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem 2rem; }
@@ -17,6 +18,10 @@
     #monthly td, #monthly th { padding: 0.15rem 0.5rem; text-align: right; }
     #monthly thead th { position: sticky; top: 0; background: #fff; }
     #monthly td:last-child { font-weight: 600; }
+    .run-table { max-height: 24rem; overflow: auto; }
+    .run-table td, .run-table th { padding: 0.15rem 0.75rem; }
+    .run-table thead th { position: sticky; top: 0; background: #fff; white-space: nowrap; }
+    .run-table tbody tr { cursor: pointer; }
     #report-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem; }
     #report-charts > :first-child { grid-column: 1 / -1; }
     #report-charts .bars { height: 260px; }
@@ -121,6 +126,16 @@
                         <tbody></tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+        <div class="mt-3">
+            <h2 class="h6 d-inline-block mr-3">Trades <small id="trades-count" class="text-muted"></small></h2>
+            <label class="small"><input id="trades-shown-only" type="checkbox"> Only the symbol on the chart</label>
+            <div class="run-table">
+                <table id="trades" class="table table-sm table-hover small w-auto mb-0">
+                    <thead></thead>
+                    <tbody></tbody>
+                </table>
             </div>
         </div>
         <div id="report-charts" class="mt-3">
@@ -337,19 +352,6 @@
 
     const statisticsTable = document.getElementById("statistics");
 
-    function formatStatistic(value, unit) {
-        if (value === null || value === undefined) return "";
-        if (value === "inf") return "\u221e";
-        if (value === "-inf") return "-\u221e";
-        switch (unit) {
-            case "money": return value.toLocaleString(undefined, { style: "currency", currency: "USD" });
-            case "pct": return `${(value * 100).toFixed(2)}%`;
-            case "count": return Math.round(value).toLocaleString();
-            case "days": return `${value.toFixed(1)} days`;
-            default: return value.toFixed(2);
-        }
-    }
-
     function showStatistics({ columns, rows }) {
         const head = document.createElement("tr");
         for (const name of ["", ...columns]) head.append(Object.assign(document.createElement("th"), { textContent: name }));
@@ -367,6 +369,53 @@
             return tr;
         }));
         statisticsTable.hidden = false;
+    }
+
+    // every trade of the run shown. A click shows the trade on the chart
+    let runTrades = [];
+    const drawTrades = sortableTable(document.getElementById("trades"), [
+        { name: "Symbol", value: trade => trade.symbol, left: true },
+        { name: "Direction", value: trade => trade.direction, left: true },
+        { name: "Entry", value: trade => trade.entry_time, text: trade => timeText(trade.entry_time) },
+        { name: "Exit", value: trade => trade.exit_time, text: trade => trade.exit_time === null ? "open" : timeText(trade.exit_time) },
+        { name: "Days", value: trade => trade.days, text: trade => trade.days === null ? "" : money(trade.days) },
+        { name: "Shares", value: trade => trade.shares, text: trade => money(trade.shares) },
+        { name: "Entry price", value: trade => trade.entry_price },
+        { name: "Exit price", value: trade => trade.exit_price },
+        { name: "Profit", value: trade => trade.profit, text: trade => formatStatistic(trade.profit, "money") },
+        { name: "Return", value: trade => trade.return, text: trade => formatStatistic(trade.return, "pct") },
+    ], { sortBy: "Entry", onClick: zoomToTrade, title: "Show this trade on the chart" });
+
+    // times are YYYY-MM-DD or seconds since 1970
+    const timeText = time => typeof time === "string" ? time : new Date(time * 1000).toISOString().slice(0, 16).replace("T", " ");
+
+    function showTradeList() {
+        const only = document.getElementById("trades-shown-only").checked;
+        const shown = only ? runTrades.filter(trade => trade.symbol === select.value) : runTrades;
+        document.getElementById("trades-count").textContent = `(${shown.length.toLocaleString()})`;
+        drawTrades(shown);
+    }
+
+    async function zoomToTrade(trade) {
+        if (select.value !== trade.symbol) {
+            if (![...select.options].some(option => option.value === trade.symbol)) {
+                status.textContent = `No prices for ${trade.symbol} any more`;
+                return;
+            }
+            await changeSymbol(trade.symbol);
+            if (select.value !== trade.symbol) return;   // another one was chosen meanwhile
+        }
+        if (!barTimes.length) return;
+        const place = time => {
+            const i = time === null ? -1 : barTimes.findIndex(bar => bar >= time);
+            return i < 0 ? barTimes.length - 1 : i;
+        };
+        const entry = place(trade.entry_time), exit = place(trade.exit_time);
+        // some bars around it, to see what led to it
+        const margin = Math.max(20, Math.round((exit - entry) / 2));
+        chart.timeScale().setVisibleRange({
+            from: barTimes[Math.max(entry - margin, 0)], to: barTimes[Math.min(exit + margin, barTimes.length - 1)] });
+        document.getElementById("chart").scrollIntoView({ block: "nearest" });
     }
 
     const reportBox = document.getElementById("report");
@@ -457,8 +506,8 @@
 
     // the whole run's results: they don't change with the symbol
     async function showRunResult(id) {
-        const [equity, statistics, report] = await Promise.all(
-            ["equity", "statistics", "report"].map(name => getJson(`/api/runs/${id}/${name}`)));
+        const [equity, statistics, report, trades] = await Promise.all(
+            ["equity", "statistics", "report", "trades"].map(name => getJson(`/api/runs/${id}/${name}`)));
         if (runId !== id) return;
         if (!equitySeries) makeRunPanes();
         equitySeries.setData(equity.map(point => ({ time: point.time, value: point.value })));
@@ -468,6 +517,8 @@
             .map(point => ({ time: point.time, value: point.drawdown * 100 })));
         showStatistics(statistics);
         showReport(report);
+        runTrades = trades;
+        showTradeList();
     }
 
     function clearRunResult() {
@@ -477,6 +528,7 @@
         sizePanes();
         statisticsTable.hidden = true;
         reportBox.hidden = true;
+        runTrades = [];
     }
 
     // back to the live preview, when the code or the form no longer match the run shown
@@ -617,8 +669,6 @@
     const runsTable = document.getElementById("runs");
     const runsStatus = document.getElementById("runs-status");
     let runsShown = null, runsTimer = null, runsRequest = 0;
-
-    const cell = (text, tag = "td") => Object.assign(document.createElement(tag), { textContent: text });
 
     function markCurrentRun() {
         for (const row of runsTable.tBodies[0].rows) row.classList.toggle("table-active", row.dataset.id === runId);
@@ -954,7 +1004,6 @@
         }
     }
 
-    const asNumber = value => value === "inf" ? Infinity : value === "-inf" ? -Infinity : value;
     const describe = values => optimization.grid.map(({ name }) => `${name}=${values[name]}`).join(", ");
 
     function sortedRows() {
@@ -1092,16 +1141,23 @@
         }
     }
 
-    async function getJson(url) {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`${url}: ${response.status}`);
-        return response.json();
+    // the times of the bars shown
+    let barTimes = [];
+
+    async function changeSymbol(symbol) {
+        select.value = symbol;
+        clearPreview();
+        await show(symbol);
+        showPreview();
     }
 
     async function show(symbol) {
         status.textContent = "Loading...";
+        barTimes = [];
         try {
             const bars = await getJson(`/api/bars/${encodeURIComponent(symbol)}`);
+            if (select.value !== symbol) return;   // another one was chosen meanwhile
+            barTimes = bars.map(bar => bar.time);
             candles.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
             volume.setData(bars.filter(bar => "volume" in bar).map(bar => ({
                 time: bar.time,
@@ -1112,6 +1168,7 @@
             keepInUrl();
             status.textContent = `${bars.length} bars`;
             if (runId && runDone) {
+                if (document.getElementById("trades-shown-only").checked) showTradeList();
                 const id = runId;
                 const count = await showTrades();
                 if (runId === id) runStatus.textContent = `Run ${id}: ${count} trades on ${symbol}`;
@@ -1126,11 +1183,8 @@
         for (const symbol of symbols) select.add(new Option(symbol, symbol));
         const wanted = new URLSearchParams(location.search).get("symbol");
         if (symbols.includes(wanted)) select.value = wanted;
-        select.addEventListener("change", async () => {
-            clearPreview();
-            await show(select.value);
-            showPreview();
-        });
+        select.addEventListener("change", () => changeSymbol(select.value));
+        document.getElementById("trades-shown-only").addEventListener("change", showTradeList);
         if (!symbols.length) { status.textContent = "No symbols in the data folder"; return; }
         await show(select.value);
 
