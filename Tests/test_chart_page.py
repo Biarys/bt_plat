@@ -219,6 +219,31 @@ class TestChartPage(unittest.TestCase):
         self.wait_for_text("#run-status", "trades on JPM")
         self.assertEqual(self.page.evaluate(lengths), [len(equity)] * 3)
 
+    def test_report(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        report = self.api(f"/api/runs/{self.run_id}/report")
+        # to the right of the statistics
+        left, right = (self.page.locator(id).bounding_box() for id in ("#statistics", "#monthly-box"))
+        self.assertGreater(right["x"], left["x"] + left["width"])
+        self.assertLess(right["y"], left["y"] + left["height"])
+        rows = self.page.locator("#monthly tbody tr")
+        self.assertEqual(rows.count(), len(report["monthly"]["rows"]))
+        # newest first, with the year's return at the end
+        newest, year = report["monthly"]["rows"][-1], report["yearly"][-1]
+        self.assertEqual(rows.first.locator("th").text_content(), str(newest["year"]))
+        self.assertEqual(rows.first.locator("td").first.text_content(), f"{newest['values'][0] * 100:.1f}%")
+        self.assertEqual(rows.first.locator("td").last.text_content(), f"{year['value'] * 100:.2f}%")
+
+        data = "id => echarts.getInstanceByDom(document.getElementById(id)).getOption().series.map(series => series.data)"
+        self.assertEqual(self.page.evaluate(data, "yearly"), [[row["value"] for row in report["yearly"]],
+                                                              [row["benchmark"] for row in report["yearly"]]])
+        for id, name in (("trade-returns", "trade_returns"), ("days-held", "days_held")):
+            self.assertEqual([bar["value"] for bar in self.page.evaluate(data, id)[0]],
+                             [bin["count"] for bin in report[name]])
+        self.page.locator("#trade-returns").hover()
+        self.page.wait_for_function("/trades, /.test(document.getElementById('trade-returns').textContent)")
+
     def test_a_new_run_clears_the_old_results(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
         self.wait_for_text("#run-status", "net profit")
@@ -228,6 +253,7 @@ class TestChartPage(unittest.TestCase):
         self.assertEqual(self.page.evaluate("[equitySeries, benchmarkSeries, drawdownSeries]"), [None] * 3)
         self.assertEqual(self.page.evaluate("chart.panes().length"), 2)
         self.assertTrue(self.page.locator("#statistics").is_hidden())
+        self.assertTrue(self.page.locator("#report").is_hidden())
 
     def test_changing_symbol_after_a_run(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")

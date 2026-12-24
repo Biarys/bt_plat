@@ -5,7 +5,21 @@
 <script src="https://unpkg.com/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js"
         integrity="sha384-oqMcaI4Wk8y8LxBb5ZeIshGgv++WObZxJFlX2Q4YR6G15wDLNptTLuNelkiGmQzX"
         crossorigin="anonymous"></script>
+<!-- Apache ECharts, Apache-2.0, for the bar charts under a run. The common build: the simple one has no tooltip -->
+<script src="https://unpkg.com/echarts@6.1.0/dist/echarts.common.min.js"
+        integrity="sha384-Eocxm0VcwHzkU/WL/hiZUvWxg2ISrOO+xcgznp2yXB0nAUIgQUk+GcTHQ+v62nj9"
+        crossorigin="anonymous"></script>
 <style>
+    /* side by side, or below each other if the window is narrow */
+    #report-tables { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem 2rem; }
+    #monthly-box { max-height: 48rem; overflow: auto; }
+    #monthly { border-collapse: separate; border-spacing: 2px; }
+    #monthly td, #monthly th { padding: 0.15rem 0.5rem; text-align: right; }
+    #monthly thead th { position: sticky; top: 0; background: #fff; }
+    #monthly td:last-child { font-weight: 600; }
+    #report-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem; }
+    #report-charts > :first-child { grid-column: 1 / -1; }
+    #report-charts .bars { height: 260px; }
     #chart { height: 80vh; min-height: 560px; }
     #statistics td, #statistics th { padding: 0.15rem 0.75rem; text-align: right; }
     #statistics td:first-child, #statistics th:first-child { text-align: left; }
@@ -93,10 +107,37 @@
         Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
         Copyright (c) 2025 TradingView, Inc.
     </p>
-    <table id="statistics" class="table table-sm table-striped small w-auto" hidden>
-        <thead></thead>
-        <tbody></tbody>
-    </table>
+    <div id="report" class="mb-4" hidden>
+        <div id="report-tables">
+            <table id="statistics" class="table table-sm table-striped small w-auto mb-0" hidden>
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+            <div>
+                <h2 class="h6">Monthly returns</h2>
+                <div id="monthly-box">
+                    <table id="monthly" class="small">
+                        <thead></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div id="report-charts" class="mt-3">
+            <div>
+                <h2 class="h6">Yearly returns</h2>
+                <div id="yearly" class="bars"></div>
+            </div>
+            <div>
+                <h2 class="h6">Trades by return</h2>
+                <div id="trade-returns" class="bars"></div>
+            </div>
+            <div>
+                <h2 class="h6">Trades by days held</h2>
+                <div id="days-held" class="bars"></div>
+            </div>
+        </div>
+    </div>
 </div>
 <script>
     const UP = "#26a69a", DOWN = "#ef5350";
@@ -328,10 +369,96 @@
         statisticsTable.hidden = false;
     }
 
+    const reportBox = document.getElementById("report");
+    const percent = (value, digits = 1) => `${(value * 100).toFixed(digits).replace(/^-(0\.?0*)$/, "$1")}%`;
+
+    // Monthly and yearly returns and the trade histograms, see /api/runs/<id>/report
+    function showReport({ monthly, yearly, trade_returns, days_held }) {
+        reportBox.hidden = false;   // first, a hidden chart has no size
+        showMonthly(monthly, yearly);
+        const names = yearly.map(({ year }) => String(year));
+        const series = [{ name: "Strategy", color: EQUITY, data: yearly.map(({ value }) => value) }];
+        if (yearly.some(year => "benchmark" in year)) {
+            series.push({ name: "Benchmark", color: BENCHMARK, data: yearly.map(({ benchmark }) => benchmark) });
+        }
+        drawBars("yearly", names, series, {
+            value: value => percent(value, 0),
+            tooltip: i => [names[i], ...series.map(({ name, data }) => `${name}: ${data[i] === null ? "none" : percent(data[i])}`)],
+        });
+        const inPercent = value => `${Number((value * 100).toPrecision(6))}%`;
+        drawHistogram("trade-returns", trade_returns, inPercent, "", bin => (bin.from ?? bin.to - 1) < 0 ? DOWN : UP);
+        drawHistogram("days-held", days_held, value => String(value), " days", () => EQUITY);
+    }
+
+    function showMonthly({ months, rows }, yearly) {
+        const table = document.getElementById("monthly");
+        const head = document.createElement("tr");
+        head.append(...["", ...months, "Year"].map(name => cell(name, "th")));
+        table.tHead.replaceChildren(head);
+        // the strongest color is for the 95th percentile, so one extreme month doesn't pale the others
+        const sizes = rows.flatMap(row => row.values).filter(value => value !== null).map(Math.abs).sort((a, b) => a - b);
+        const strongest = sizes[Math.floor((sizes.length - 1) * 0.95)] || 1;
+        const totals = new Map(yearly.map(({ year, value }) => [year, value]));
+        // newest first
+        table.tBodies[0].replaceChildren(...[...rows].reverse().map(({ year, values }) => {
+            const tr = document.createElement("tr");
+            tr.dataset.year = year;
+            tr.append(cell(year, "th"), ...values.map((value, i) => {
+                const td = cell(value === null ? "" : percent(value));
+                if (value === null) return td;
+                td.title = `${months[i]} ${year}: ${percent(value, 2)}`;
+                const alpha = Math.round(Math.min(Math.abs(value) / strongest, 1) * 0.75 * 255);
+                td.style.backgroundColor = (value < 0 ? DOWN : UP) + alpha.toString(16).padStart(2, "0");
+                return td;
+            }), cell(formatStatistic(totals.get(year), "pct")));
+            return tr;
+        }));
+    }
+
+    function drawHistogram(id, bins, format, unit, color) {
+        const range = ({ from, to }) => from === null ? `Below ${format(to)}${unit}` : to === null ? `${format(from)}${unit} or more`
+            : `${format(from)} to under ${format(to)}${unit}`;
+        const total = bins.reduce((sum, { count }) => sum + count, 0);
+        // the start of each bar, or its end if it has no start
+        const names = bins.map(({ from, to }) => from === null ? `< ${format(to)}` : to === null ? `\u2265 ${format(from)}` : format(from));
+        drawBars(id, names, [{ name: "Trades", data: bins.map(bin => ({ value: bin.count, itemStyle: { color: color(bin) } })) }], {
+            value: value => value.toLocaleString(), gap: "8%", minInterval: 1,
+            tooltip: i => [range(bins[i]), `${bins[i].count.toLocaleString()} trades, ${percent(bins[i].count / total)}`],
+        });
+    }
+
+    function drawBars(id, names, series, { value, tooltip, gap = "25%", minInterval = 0 }) {
+        const box = document.getElementById(id);
+        if (typeof echarts === "undefined" || !names.length) {
+            box.textContent = names.length ? "ECharts didn't load, so this can't be drawn" : "No closed trades";
+            return;
+        }
+        let bars = echarts.getInstanceByDom(box);
+        if (!bars) {
+            box.textContent = "";
+            bars = echarts.init(box);
+            new ResizeObserver(() => bars.resize()).observe(box);
+        }
+        const several = series.length > 1;
+        bars.setOption({
+            animation: false,
+            grid: { left: 8, right: 8, top: several ? 32 : 12, bottom: 8, containLabel: true },
+            legend: { show: several, top: 0, left: 0 },
+            tooltip: {
+                trigger: "axis", axisPointer: { type: "shadow" }, confine: true,
+                formatter: ([{ dataIndex }]) => tooltip(dataIndex).join("<br>"),
+            },
+            // the names stay at the bottom, not at zero among the bars
+            xAxis: { type: "category", data: names, axisTick: { show: false }, axisLabel: { hideOverlap: true, showMaxLabel: true }, axisLine: { onZero: false } },
+            yAxis: { type: "value", minInterval, axisLabel: { formatter: value } },
+            series: series.map(({ name, color, data }) => ({ type: "bar", name, data, itemStyle: { color }, barCategoryGap: gap, barGap: "10%" })),
+        }, true);
+    }
+
     // the whole run's results: they don't change with the symbol
     async function showRunResult(id) {
-        const [equity, statistics] = await Promise.all(
-            [getJson(`/api/runs/${id}/equity`), getJson(`/api/runs/${id}/statistics`)]);
+        const [equity, statistics, report] = await Promise.all(
+            ["equity", "statistics", "report"].map(name => getJson(`/api/runs/${id}/${name}`)));
         if (runId !== id) return;
         if (!equitySeries) makeRunPanes();
         equitySeries.setData(equity.map(point => ({ time: point.time, value: point.value })));
@@ -340,6 +467,7 @@
         drawdownSeries.setData(equity.filter(point => "drawdown" in point)
             .map(point => ({ time: point.time, value: point.drawdown * 100 })));
         showStatistics(statistics);
+        showReport(report);
     }
 
     function clearRunResult() {
@@ -348,6 +476,7 @@
         equitySeries = benchmarkSeries = drawdownSeries = null;
         sizePanes();
         statisticsTable.hidden = true;
+        reportBox.hidden = true;
     }
 
     // back to the live preview, when the code or the form no longer match the run shown

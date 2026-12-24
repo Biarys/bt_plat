@@ -14,6 +14,7 @@ from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
 from Backtest.statistics import UNITS
 from .optimizations import OptimizationService
 from .preview import chart_times as _times, preview, symbol_keys as _symbols
+from .report import report
 from .runs import RunNotDone, RunNotFound, RunService, strategy_params
 from .strategy_code import code_hash, load_strategy, version
 
@@ -343,6 +344,14 @@ def run_equity(run_id):
     values = {name: equity[column].astype(float).tolist() for name, column in columns.items() if column in equity}
     return jsonify([{"time": time, **{name: column[i] for name, column in values.items()}}
                     for i, time in enumerate(_times(equity.index))])
+
+
+@app.route("/api/runs/<run_id>/report")
+def run_report(run_id):
+    """Monthly and yearly returns, and histograms of the trades: see report.report."""
+    service = _runs()
+    return jsonify(report(service.equity(run_id), service.trades(run_id),
+                          service.spec(run_id)["settings"]["start_amount"]))
 
 
 @app.route("/api/runs/<run_id>/statistics")

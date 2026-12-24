@@ -162,6 +162,44 @@ class TestApi(unittest.TestCase):
         self.assertAlmostEqual(run["statistics"]["All"]["Net profit"], expected)
         self.assertNotAlmostEqual(expected, self.get(f"/api/runs/{self.run_id}")["statistics"]["All"]["Net profit"])
 
+    def test_the_report(self):
+        report = self.get(f"/api/runs/{self.run_id}/report")
+        statistics = self.result.statistics
+        table = statistics.monthly_table
+        self.assertEqual(report["monthly"]["months"], list(table.columns))
+        self.assertEqual([row["year"] for row in report["monthly"]["rows"]], table.index.tolist())
+        np.testing.assert_allclose(np.array([row["values"] for row in report["monthly"]["rows"]], dtype=float), table)
+        yearly = pd.DataFrame(report["yearly"])
+        np.testing.assert_allclose(yearly["value"], statistics.annual["Return"])
+        # the benchmark's years multiply to its whole return
+        self.assertAlmostEqual((1 + yearly["benchmark"]).prod() * Settings().start_amount, statistics.benchmark.iloc[-1], 4)
+
+        closed = self.expected[(self.expected[C.WEIGHT] > 0) & (self.expected[C.DATE_EXIT] != "Open")]
+        for name, values in (("trade_returns", closed[C.PCT_PROFIT]),
+                             ("days_held", closed[C.TRADE_DURATION] / pd.Timedelta(days=1))):
+            with self.subTest(name=name):
+                self.assertEqual(sum(bin["count"] for bin in report[name]), len(closed))
+                for bin in report[name]:
+                    low = -np.inf if bin["from"] is None else bin["from"]
+                    high = np.inf if bin["to"] is None else bin["to"]
+                    self.assertAlmostEqual(((values >= low - 1e-9) & (values < high - 1e-9)).sum(), bin["count"], msg=bin)
+        self.get("/api/runs/0123456789ab/report", status=404)
+
+    def test_histogram(self):
+        from Middleware.report import histogram
+        self.assertEqual(histogram([]), [])
+        self.assertEqual(histogram([np.nan, 3, 3]), [{"from": 3.0, "to": 3.1, "count": 2}])
+        self.assertEqual(histogram([0, 0]), [{"from": 0.0, "to": 1.0, "count": 2}])
+        # round edges with one at 0, and an empty bar between
+        self.assertEqual(histogram([-1, 0, 1, 1], bins=3), [{"from": -1.0, "to": 0.0, "count": 1},
+                                                           {"from": 0.0, "to": 1.0, "count": 1},
+                                                           {"from": 1.0, "to": 2.0, "count": 2}])
+        # one far value shares the last bar
+        bins = histogram([*range(200), 10000])
+        self.assertIsNone(bins[-1]["to"])
+        self.assertEqual(sum(bin["count"] for bin in bins), 201)
+        self.assertLess(len(bins), 42)
+
     def test_bad_runs(self):
         self.assertEqual(self.client.post("/api/runs", json={"strategy": "nope"}).status_code, 400)
         self.assertEqual(self.client.post("/api/runs", json={"strategy": "SMA long",

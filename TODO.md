@@ -100,9 +100,9 @@ earlier items unblock or de-risk later ones.
 - [x] **Delete vendored Highcharts**: removed with its demo page `GLOBAL/test.html`. Still in
       git history.
 - [x] **Price chart**: `/chart` shows candlesticks and volume for a chosen symbol with
-      Lightweight Charts 5.4.0, from `/api/symbols` and `/api/bars/<symbol>`. Report charts
-      (monthly heatmap, histograms, optimizer grids) are for Apache ECharts, which can draw more
-      than time series.
+      Lightweight Charts 5.4.0, from `/api/symbols` and `/api/bars/<symbol>`.
+- [x] **Report charts** under a run (`Middleware/report.py`): monthly returns, yearly returns with the
+      benchmark, and histograms of the trades by return and by days held. Drawn with Apache ECharts.
 - [x] **Plot registry on `Cond`**: `cond.plot(name, series, pane=..., color=...)`. The lines come
       back in `SingleAssetResult.plots` for the live preview only; runs don't save them.
   - [ ] Memoize `Indicator.__call__` - `sma5()` is calculated again on every call.

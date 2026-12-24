@@ -73,7 +73,8 @@ the id at once. The worker writes `runs/<id>/` (gitignored, `BT_RUNS`): `spec.js
 (Equity, Benchmark, Drawdown_pct), `statistics.json` (infinity as "inf"). `GET /api/runs/<id>`
 gives the status and statistics, `/trades?symbol=`, `/equity` and `/statistics` (rows with a unit
 from `UNITS` in [Backtest/statistics.py](Backtest/statistics.py), which a new statistic needs) the
-rest. The chart adds equity and benchmark (log scale) and drawdown panes and a statistics table. Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
+rest. The chart adds equity and benchmark (log scale) and drawdown panes, a statistics table and, from `/report` ([Middleware/report.py](Middleware/report.py)),
+monthly and yearly returns and trade histograms, drawn with Apache ECharts 6.1.0 (pinned the same way). Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
 changed settings and a few statistics, shown under "Past runs", where a click opens a run.
