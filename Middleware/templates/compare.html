@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block meta %}
+<title>Compare runs</title>
+{% include "lightweight_charts.html" %}
+<script src="{{ url_for('static', filename='common.js') }}"></script>
+<style>
+    #runs-box { max-height: 20rem; overflow: auto; }
+    #runs tbody tr { cursor: pointer; }
+    #runs td, #runs th { padding: 0.15rem 0.75rem; }
+    #chart { height: 60vh; min-height: 400px; }
+    #compared-box { overflow-x: auto; }
+    #compared td, #compared th { padding: 0.15rem 0.75rem; text-align: right; }
+    #compared td:first-child, #compared th:first-child { text-align: left; }
+    #compared thead th { vertical-align: top; max-width: 16rem; }
+    .swatch { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.35rem; border-radius: 2px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="container-fluid">
+    <h1 class="h5 mt-2">Compare runs</h1>
+    <div id="runs-box">
+        <table id="runs" class="table table-sm table-hover small w-auto mb-0">
+            <thead></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <p id="status" class="small text-muted my-2">Loading...</p>
+    <div id="comparison" hidden>
+        <div id="legend" class="small mb-1"></div>
+        <div id="chart"></div>
+        <p class="small text-muted mt-2">
+            Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
+            Copyright (c) 2025 TradingView, Inc.
+        </p>
+        <div id="compared-box" class="mb-4">
+            <table id="compared" class="table table-sm table-striped small w-auto mb-0">
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<script>
+    const byId = id => document.getElementById(id);
+    // told apart with color blindness too, in this order
+    const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+    const chosen = new Set((new URLSearchParams(location.search).get("runs") || "").split(",").filter(id => id).slice(0, MAX_COMPARED));
+    // run id -> {run, equity, statistics}, and the color a run keeps while it is chosen
+    const loaded = new Map(), colors = new Map();
+    let runs = [], shown = [], chart = null, lines = [], request = 0;
+
+    const swatch = id => {
+        const box = Object.assign(document.createElement("span"), { className: "swatch" });
+        box.style.background = colors.get(id);
+        return box;
+    };
+
+    async function load(run) {
+        if (loaded.has(run.id)) return;
+        const [equity, statistics] = await Promise.all(["equity", "statistics"].map(name => getJson(`/api/runs/${run.id}/${name}`)));
+        loaded.set(run.id, { run, equity, statistics });
+    }
+
+    async function update() {
+        const current = ++request;
+        history.replaceState(null, "", chosen.size ? `?runs=${[...chosen].join(",")}` : location.pathname);
+        for (const id of colors.keys()) if (!chosen.has(id)) colors.delete(id);
+        for (const id of chosen) if (!colors.has(id)) colors.set(id, COLORS.find(color => ![...colors.values()].includes(color)));
+        const compared = runs.filter(run => chosen.has(run.id));
+        byId("status").textContent = "Loading...";
+        try {
+            await Promise.all(compared.map(load));
+        } catch (error) {
+            if (current === request) byId("status").textContent = `Could not load the runs: ${error.message}`;
+            return;
+        }
+        if (current !== request) return;   // the choice changed meanwhile
+        shown = compared.map(run => loaded.get(run.id));
+        byId("comparison").hidden = !shown.length;   // first, a hidden chart has no size
+        byId("status").textContent = shown.length > 1 ? "" : runs.length ? `Check two or more runs, up to ${MAX_COMPARED}` : "No runs yet";
+        if (!shown.length) return;
+        drawEquity();
+        drawStatistics();
+    }
+
+    // equity on a log scale, and drawdown below it
+    function drawEquity() {
+        if (!chart) {
+            chart = LightweightCharts.createChart(byId("chart"), {
+                // thin bars allowed, or decades of days wouldn't fit
+                autoSize: true, timeScale: { borderVisible: false, minBarSpacing: 0.01 }, rightPriceScale: { borderVisible: false } });
+            chart.subscribeCrosshairMove(param => drawLegend(param.time === undefined ? null : timeKey(param.time)));
+        }
+        for (const { equity, drawdown } of lines) { chart.removeSeries(equity); chart.removeSeries(drawdown); }
+
+        lines = shown.map(({ run, equity: points }) => {
+            const color = colors.get(run.id);
+            const style = { color, lineWidth: 2, priceLineVisible: false };
+            const equity = chart.addSeries(LightweightCharts.LineSeries, { ...style, priceFormat: { type: "price", precision: 0, minMove: 1 } }, 0);
+            const drawdown = chart.addSeries(LightweightCharts.LineSeries, { ...style, lineWidth: 1, priceFormat: { type: "percent" } }, 1);
+            const scale = sameStart() ? 1 : 100 / startAmount(run);
+            equity.setData(points.map(({ time, value }) => ({ time, value: value * scale })));
+            drawdown.setData(points.filter(point => "drawdown" in point).map(point => ({ time: point.time, value: point.drawdown * 100 })));
+            return { run, equity, drawdown, values: new Map(points.map(point => [point.time, point])), scale };
+        });
+        lines[0].equity.priceScale().applyOptions({ mode: LightweightCharts.PriceScaleMode.Logarithmic });
+        chart.panes()[0].setStretchFactor(3);
+        chart.panes()[1]?.setStretchFactor(1);
+        chart.timeScale().fitContent();
+        drawLegend(null);
+    }
+
+    // money can only be compared between runs that start with the same amount
+    const startAmount = run => run.settings.start_amount ?? defaultStart;
+    const sameStart = () => new Set(shown.map(({ run }) => startAmount(run))).size === 1;
+    let defaultStart = 10000;
+
+    // the values under the cursor, or at the end
+    function drawLegend(time) {
+        const title = (sameStart() ? "Equity" : "Growth of 100, since the runs start with different amounts") + " and drawdown";
+        byId("legend").replaceChildren(`${title}${time === null ? "" : `, ${timeText(time)}`}: `, ...lines.map(({ run, values, scale }) => {
+            const item = Object.assign(document.createElement("span"), { className: "mr-3 text-nowrap" });
+            const point = time === null ? loaded.get(run.id).equity.at(-1) : values.get(time);
+            const text = !point ? "no value" : `${Math.round(point.value * scale).toLocaleString()}` +
+                ("drawdown" in point ? ` (${(point.drawdown * 100).toFixed(1)}%)` : "");
+            item.append(swatch(run.id), `${changedValues(run)}: ${text}`);
+            return item;
+        }));
+    }
+
+    function drawStatistics() {
+        const head = document.createElement("tr");
+        head.append(cell("", "th"), ...shown.map(({ run }) => {
+            const th = document.createElement("th");
+            const link = Object.assign(document.createElement("a"),
+                { href: `/chart?run=${run.id}`, textContent: run.created.replace("T", " "), title: "Open this run" });
+            const values = Object.assign(cell(`${run.strategy || "(not listed)"}, ${changedValues(run)}`, "div"), { className: "font-weight-normal" });
+            th.append(swatch(run.id), link, values);
+            return th;
+        }));
+        byId("compared").tHead.replaceChildren(head);
+        // a run saved by an older version may lack some
+        const units = new Map(shown.flatMap(({ statistics }) => statistics.rows.map(({ name, unit }) => [name, unit])));
+        byId("compared").tBodies[0].replaceChildren(...[...units].map(([name, unit]) => {
+            const tr = document.createElement("tr");
+            tr.dataset.name = name;
+            tr.append(cell(name), ...shown.map(({ statistics }) => {
+                const value = statistics.rows.find(row => row.name === name)?.values.All;
+                const td = cell(formatStatistic(value, unit));
+                if (asNumber(value) < 0) td.className = "text-danger";
+                return td;
+            }));
+            return tr;
+        }));
+    }
+
+    async function start() {
+        const [all, settings] = await Promise.all([getJson("/api/runs"), getJson("/api/settings")]);
+        defaultStart = settings.find(({ name }) => name === "start_amount").default;
+        runs = all;
+        // ids in the address that aren't finished runs
+        for (const id of chosen) if (!runs.some(run => run.id === id && run.state === "done")) chosen.delete(id);
+        drawRuns(byId("runs"), runs, { chosen, onChoose: update, onClick: run =>
+            byId("runs").querySelector(`tr[data-id="${run.id}"] input:not([hidden])`)?.click() });
+        await update();
+    }
+
+    start().catch(error => { byId("status").textContent = `Could not load the runs: ${error.message}`; });
+</script>
+{% endblock %}

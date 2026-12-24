@@ -109,3 +109,65 @@ function sortableTable(table, columns, { sortBy, down = true, onClick, title = "
     }
     return show;
 }
+
+const MAX_COMPARED = 8;   // as many as there are colors to tell apart
+
+// times are YYYY-MM-DD or seconds since 1970
+const timeText = time => typeof time === "string" ? time : new Date(time * 1000).toISOString().slice(0, 16).replace("T", " ");
+
+// the chart's crosshair gives daily times as {year, month, day}
+const timeKey = time => typeof time === "object"
+    ? `${time.year}-${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}` : time;
+
+// a run's values that differ from the defaults, as /api/runs gives them
+const changedValues = run =>
+    Object.entries({ ...run.params, ...run.settings }).map(([name, value]) => `${name}=${value}`).join(", ") || "defaults";
+
+/*
+Fills table with the runs of /api/runs. Each has a checkbox to compare it: chosen is a Set of run
+ids, which the checkboxes change before onChoose() is called. onClick(run) is for the rest of the row.
+*/
+function drawRuns(table, runs, { chosen, onChoose, onClick }) {
+    const names = (runs.find(run => run.statistics)?.statistics || []).map(statistic => statistic.name);
+    const head = document.createElement("tr");
+    for (const name of ["Compare", "Created", "Strategy", "Changed values", "State", ...names]) head.append(cell(name, "th"));
+    table.tHead.replaceChildren(head);
+    table.tBodies[0].replaceChildren(...runs.map(run => {
+        const tr = document.createElement("tr");
+        tr.dataset.id = run.id;
+        const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: chosen.has(run.id), disabled: run.state !== "done" });
+        box.setAttribute("aria-label", `Compare the run of ${run.created.replace("T", " ")}`);
+        box.addEventListener("change", () => {
+            if (box.checked) chosen.add(run.id); else chosen.delete(run.id);
+            limitChoice(table, chosen);
+            onChoose();
+        });
+        const first = document.createElement("td");
+        first.append(box);
+        first.addEventListener("click", event => event.stopPropagation());
+        // a button, so the keyboard can open a run too. Its click reaches the row
+        const second = document.createElement("td");
+        second.append(Object.assign(document.createElement("button"),
+            { type: "button", className: "btn btn-link btn-sm p-0", textContent: run.created.replace("T", " ") }));
+        const state = cell(run.state);
+        if (run.state === "failed") state.className = "text-danger";
+        state.title = run.error || "";
+        tr.append(first, second, cell(run.strategy || "(not listed)"), cell(changedValues(run)), state);
+        for (const name of names) {
+            const { value, unit } = run.statistics?.find(statistic => statistic.name === name) || {};
+            const td = cell(formatStatistic(value, unit));
+            td.className = "text-right" + (asNumber(value) < 0 ? " text-danger" : "");
+            tr.append(td);
+        }
+        tr.addEventListener("click", () => onClick(run));
+        return tr;
+    }));
+    limitChoice(table, chosen);
+}
+
+// no more boxes to check once MAX_COMPARED are
+function limitChoice(table, chosen) {
+    for (const box of table.tBodies[0].querySelectorAll("input:not(:checked)")) {
+        box.hidden = chosen.size >= MAX_COMPARED;
+    }
+}

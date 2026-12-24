@@ -96,6 +96,12 @@ def chart():
     return render_template("chart.html")
 
 
+@app.route("/compare")
+def compare():
+    """Runs side by side, /compare?runs=<id>,<id>."""
+    return render_template("compare.html")
+
+
 @app.route("/debug")
 def debug():
     return render_template("debug.html")

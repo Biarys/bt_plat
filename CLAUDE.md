@@ -81,6 +81,7 @@ changed settings and a few statistics, shown under "Past runs", where a click op
 The trade list under a run is sortable, and a click zooms the chart to a trade.
 `/symbols` gives the trade statistics of each symbol. Tables like it come from `sortableTable`
 in [Middleware/static/common.js](Middleware/static/common.js), which holds what pages share.
+`/compare?runs=<id>,<id>` draws the equity and drawdown of runs together, with their statistics side by side.
 **Optimizer on the page**: `POST /api/optimizations` takes a run's body plus `grid` `{name: [values]}` (params
 or settings, at most 1000 combinations) and saves it in `runs/optimizations/<id>/`
 ([Middleware/optimizations.py](Middleware/optimizations.py)). One runs at a time, in a process of its own that uses

@@ -427,6 +427,57 @@ class TestChartPage(unittest.TestCase):
                                     arg=self.run_id)
         self.assertEqual(self.page.locator("#runs tr.table-active").count(), 1)
 
+    def test_comparing_runs(self):
+        def submit(**body):
+            request = urllib.request.Request(f"{self.base}/api/runs", data=json.dumps({"strategy": "SMA long", **body}).encode(),
+                                             headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(request) as response:
+                return json.load(response)["id"]
+        faster, richer = submit(params={"fast": 3}), submit(settings={"start_amount": 50000})
+
+        self.open("/chart?symbol=AAPL")
+        self.page.click("#past-runs summary")
+        for run_id in (self.run_id, faster):
+            self.assertIsNone(self.page.locator("#compare").get_attribute("href"))
+            self.page.check(f'#runs tr[data-id="{run_id}"] input')
+        self.assertNotIn("run", self.query())   # a checkbox doesn't open the run
+        self.page.click("#compare")
+        self.page.locator("#compared tbody tr").first.wait_for()
+        self.assertEqual(set(self.query()["runs"].split(",")), {self.run_id, faster})
+
+        def check(ids, scales):
+            ends = {run_id: self.api(f"/api/runs/{run_id}/equity")[-1]["value"] * scale for run_id, scale in zip(ids, scales)}
+            self.page.wait_for_function("count => lines.length === count", arg=len(ids))
+            drawn = dict(self.page.evaluate("lines.map(line => [line.run.id, line.equity.data().at(-1).value])"))
+            self.assertEqual(set(drawn), set(ids))
+            for run_id in ids:
+                self.assertAlmostEqual(drawn[run_id], ends[run_id], 4)
+            order = self.page.evaluate("shown.map(({ run }) => run.id)")
+            profit = self.page.locator('#compared tr[data-name="Net profit"] td').all_text_contents()[1:]
+            self.assertEqual(profit, [f"${self.api(f'/api/runs/{id}')['statistics']['All']['Net profit']:,.2f}" for id in order])
+        check([self.run_id, faster], [1, 1])
+        # the whole run is in view
+        self.page.wait_for_function("first => chart.timeScale().getVisibleRange().from === first",
+                                    arg=self.api(f"/api/runs/{faster}/equity")[0]["time"])
+        colors = "Object.fromEntries(colors)"
+        before = self.page.evaluate(colors)
+
+        # another start amount: growth of 100. The others keep their colors
+        self.page.locator(f'#runs tr[data-id="{richer}"]').click()
+        check([self.run_id, faster, richer], [0.01, 0.01, 0.002])
+        self.assertIn("Growth of 100", self.text("#legend"))
+        after = self.page.evaluate(colors)
+        self.assertEqual({run_id: after[run_id] for run_id in before}, before)
+        self.assertEqual(len(set(after.values())), 3)
+        self.page.uncheck(f'#runs tr[data-id="{self.run_id}"] input')
+        check([faster, richer], [0.01, 0.002])
+        self.page.reload()
+        check([faster, richer], [0.01, 0.002])
+
+        self.page.goto(f"{self.base}/compare")
+        self.wait_for_text("#status", "Check two or more")
+        self.assertTrue(self.page.locator("#comparison").is_hidden())
+
     def grid_row(self, index, name, *values):
         """Fills in a row of the grid: start, stop and step."""
         row = self.page.locator("#grid > div").nth(index)

@@ -1,10 +1,7 @@
 {% extends "base.html" %}
 {% block meta %}
 <title>Charts</title>
-<!-- TradingView Lightweight Charts, Apache-2.0. Pinned, so a new release can't change the page -->
-<script src="https://unpkg.com/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js"
-        integrity="sha384-oqMcaI4Wk8y8LxBb5ZeIshGgv++WObZxJFlX2Q4YR6G15wDLNptTLuNelkiGmQzX"
-        crossorigin="anonymous"></script>
+{% include "lightweight_charts.html" %}
 <!-- Apache ECharts, Apache-2.0, for the bar charts under a run. The common build: the simple one has no tooltip -->
 <script src="https://unpkg.com/echarts@6.1.0/dist/echarts.common.min.js"
         integrity="sha384-Eocxm0VcwHzkU/WL/hiZUvWxg2ISrOO+xcgznp2yXB0nAUIgQUk+GcTHQ+v62nj9"
@@ -101,6 +98,7 @@
     </details>
     <details id="past-runs" class="mb-2">
         <summary>Past runs <small id="runs-status" class="text-muted"></small></summary>
+        <a id="compare" class="btn btn-outline-primary btn-sm mt-2 disabled">Check two or more to compare</a>
         <div id="runs-box" class="mt-2">
             <table id="runs" class="table table-sm table-hover small w-auto mb-0">
                 <thead></thead>
@@ -286,10 +284,6 @@
         markers.setMarkers(all.map(({ text, ...marker }) => marker));
     }
 
-    // the crosshair gives daily times as {year, month, day}
-    const timeKey = time => typeof time === "object"
-        ? `${time.year}-${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}` : time;
-
     chart.subscribeCrosshairMove(param => {
         const texts = param.time === undefined ? null : markerTexts.get(timeKey(param.time));
         hover.textContent = texts ? `${timeKey(param.time)}: ${texts.join(", ")}` : "\u00a0";
@@ -398,9 +392,6 @@
         { name: "Profit", value: trade => trade.profit, text: trade => formatStatistic(trade.profit, "money") },
         { name: "Return", value: trade => trade.return, text: trade => formatStatistic(trade.return, "pct") },
     ], { sortBy: "Entry", onClick: zoomToTrade, title: "Show this trade on the chart" });
-
-    // times are YYYY-MM-DD or seconds since 1970
-    const timeText = time => typeof time === "string" ? time : new Date(time * 1000).toISOString().slice(0, 16).replace("T", " ");
 
     function showTradeList() {
         const only = document.getElementById("trades-shown-only").checked;
@@ -709,27 +700,16 @@
         for (const row of runsTable.tBodies[0].rows) row.classList.toggle("table-active", row.dataset.id === runId);
     }
 
-    function runRow(run, names) {
-        const tr = document.createElement("tr");
-        tr.dataset.id = run.id;
-        // a button, so the keyboard can open a run too. Its click reaches the row
-        const open = Object.assign(document.createElement("button"),
-            { type: "button", className: "btn btn-link btn-sm p-0", textContent: run.created.replace("T", " ") });
-        const first = document.createElement("td");
-        first.append(open);
-        const state = cell(run.state);
-        if (run.state === "failed") state.className = "text-danger";
-        state.title = run.error || "";
-        const changed = Object.entries({ ...run.params, ...run.settings }).map(([name, value]) => `${name}=${value}`);
-        tr.append(first, cell(run.strategy || "(not listed)"), cell(changed.join(", ") || "defaults"), state);
-        for (const name of names) {
-            const { value, unit } = run.statistics?.find(statistic => statistic.name === name) || {};
-            const td = cell(formatStatistic(value, unit));
-            td.className = "text-right" + (value === "-inf" || value < 0 ? " text-danger" : "");
-            tr.append(td);
-        }
-        tr.addEventListener("click", () => openRun(run.id));
-        return tr;
+    // the runs checked under Past runs, for the Compare page
+    const comparedRuns = new Set();
+    const compareLink = document.getElementById("compare");
+
+    function showCompareLink() {
+        const count = comparedRuns.size;
+        compareLink.classList.toggle("disabled", count < 2);
+        compareLink.textContent = count < 2 ? "Check two or more to compare" : `Compare ${count} runs`;
+        if (count < 2) compareLink.removeAttribute("href");
+        else compareLink.href = `/compare?runs=${[...comparedRuns].join(",")}`;
     }
 
     // lists the runs, and again every 2 seconds while one is queued or running
@@ -743,11 +723,7 @@
             const text = JSON.stringify(runs);
             if (text !== runsShown) {
                 runsShown = text;
-                const names = (runs.find(run => run.statistics)?.statistics || []).map(statistic => statistic.name);
-                const head = document.createElement("tr");
-                for (const name of ["Created", "Strategy", "Changed values", "State", ...names]) head.append(cell(name, "th"));
-                runsTable.tHead.replaceChildren(head);
-                runsTable.tBodies[0].replaceChildren(...runs.map(run => runRow(run, names)));
+                drawRuns(runsTable, runs, { chosen: comparedRuns, onChoose: showCompareLink, onClick: run => openRun(run.id) });
             }
             markCurrentRun();
             runsStatus.textContent = `(${runs.length})`;
