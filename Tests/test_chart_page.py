@@ -282,6 +282,64 @@ class TestChartPage(unittest.TestCase):
         self.page.select_option("#symbol", "AAPL")
         self.wait_for_text("#trades-count", f"^\\({sum(trade['symbol'] == 'AAPL' for trade in trades)}\\)$")
 
+    def test_a_clicked_trade_is_marked(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        self.wait_for_text("#preview-status", "Live preview of AAPL")
+        trades = self.api(f"/api/runs/{self.run_id}/trades")
+        self.page.click("#tab-trades")
+        self.page.check("#trades-shown-only")
+        self.assertIsNone(self.page.evaluate("highlight.marks()"))
+        self.assertTrue(self.page.locator("#hide-trade").is_hidden())
+
+        def marks():
+            self.page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            return self.page.evaluate("highlight.marks()")
+
+        def click(trade):
+            self.page.locator("#trades tbody tr").filter(has_text=trade["entry_time"]).locator("button").click()
+            return marks()
+
+        shown = [trade for trade in trades if trade["symbol"] == "AAPL"]
+        closed = [trade for trade in shown if trade["exit_time"]]
+        for trade in (max(closed, key=lambda trade: trade["profit"]), min(closed, key=lambda trade: trade["profit"])):
+            with self.subTest(entry=trade["entry_time"]):
+                drawn = click(trade)
+                for end in ("entry", "exit"):
+                    x, y = self.page.evaluate("([time, price]) => [chart.timeScale().timeToCoordinate(time), "
+                                              "candles.priceToCoordinate(price)]",
+                                              [trade[f"{end}_time"], trade[f"{end}_price"]])
+                    self.assertAlmostEqual(drawn[end]["x"], x)
+                    self.assertAlmostEqual(drawn[end]["y"], y)
+                    self.assertEqual(drawn[end]["lines"][0], f"{end.title()} {trade[f'{end}_time']}")
+                self.assertLess(drawn["entry"]["x"], drawn["exit"]["x"])
+                self.assertIn(js_number(trade["entry_price"]), drawn["entry"]["lines"][1])
+                self.assertIn(js_number(trade["exit_price"]), drawn["exit"]["lines"][1])
+                self.assertEqual(drawn["color"], self.page.evaluate("UP" if trade["profit"] >= 0 else "DOWN"))
+
+        # another symbol doesn't have the trade, coming back shows it again
+        self.page.select_option("#symbol", "JPM")
+        self.wait_for_text("#run-status", "trades on JPM")
+        self.assertIsNone(marks())
+        self.page.select_option("#symbol", "AAPL")
+        self.wait_for_text("#run-status", "trades on AAPL")
+        self.assertIsNotNone(marks())
+        self.page.click("#hide-trade")
+        self.assertIsNone(marks())
+        self.assertTrue(self.page.locator("#hide-trade").is_hidden())
+
+        # an open trade is marked up to the last bar
+        still_open = next((trade for trade in trades if trade["exit_time"] is None), None)
+        if still_open:
+            self.page.evaluate("trade => zoomToTrade(trade)", still_open)
+            self.assertEqual(marks()["exit"]["lines"][0], "Still open")
+            self.assertAlmostEqual(marks()["exit"]["x"],
+                                   self.page.evaluate("chart.timeScale().timeToCoordinate(barTimes.at(-1))"))
+
+        # the marks go with the run
+        self.page.evaluate("closeRun()")
+        self.assertIsNone(marks())
+
     def test_results_by_symbol(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
         self.wait_for_text("#run-status", "net profit")

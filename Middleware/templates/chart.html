@@ -7,6 +7,7 @@
         integrity="sha384-Eocxm0VcwHzkU/WL/hiZUvWxg2ISrOO+xcgznp2yXB0nAUIgQUk+GcTHQ+v62nj9"
         crossorigin="anonymous"></script>
 <script src="{{ url_for('static', filename='common.js') }}"></script>
+<script src="{{ url_for('static', filename='trade_highlight.js') }}"></script>
 <style>
     #layout { display: flex; align-items: flex-start; }
     #panel { flex: 0 0 300px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 0.75rem;
@@ -104,7 +105,10 @@
             <span id="preview-status" class="small text-muted">&nbsp;</span>
         </div>
         <pre id="preview-error" class="alert alert-danger small mb-1" hidden></pre>
-        <div id="hover" class="small text-muted mb-1">&nbsp;</div>
+        <div class="d-flex align-items-baseline small mb-1">
+            <div id="hover" class="text-muted">&nbsp;</div>
+            <button id="hide-trade" type="button" class="btn btn-link btn-sm p-0 ml-auto text-nowrap" hidden>Remove the trade's marks</button>
+        </div>
         <div id="chart"></div>
         <p class="small text-muted mt-1 mb-2">
             Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
@@ -215,6 +219,7 @@
     }
 
     const markers = LightweightCharts.createSeriesMarkers(candles, []);
+    const highlight = tradeHighlight(chart, candles);
 
     // the run's equity, on a log scale since the benchmark can be many times larger, and its
     // drawdown in %. Their panes are there only while a run's results are shown
@@ -428,13 +433,46 @@
         drawTrades(shown);
     }
 
-    async function zoomToTrade(trade) {
-        if (!await showSymbol(trade.symbol) || !barTimes.length) return;
-        const place = time => {
-            const i = time === null ? -1 : barTimes.findIndex(bar => bar >= time);
-            return i < 0 ? barTimes.length - 1 : i;
-        };
-        const entry = place(trade.entry_time), exit = place(trade.exit_time);
+    // the trade clicked last. It is marked on the chart while its symbol is shown
+    let chosenTrade = null;
+    const hideTrade = document.getElementById("hide-trade");
+    hideTrade.addEventListener("click", () => chooseTrade(null));
+
+    function chooseTrade(trade) {
+        chosenTrade = trade;
+        markTrade();
+    }
+
+    // the bar of a time, the last one without a time
+    function barAt(time) {
+        const i = time === null ? -1 : barTimes.findIndex(bar => bar >= time);
+        return i < 0 ? barTimes.length - 1 : i;
+    }
+
+    function markTrade() {
+        const trade = chosenTrade;
+        const shown = trade !== null && trade.symbol === select.value && barTimes.length > 0;
+        hideTrade.hidden = !shown;
+        if (!shown) { highlight.show(null); return; }
+        const [entry, exit] = tradeMarkers(trade);
+        const profit = `${trade.profit >= 0 ? "+" : ""}${money(trade.profit)}`;
+        highlight.show({
+            entry: { time: barTimes[barAt(trade.entry_time)], price: trade.entry_price,
+                     lines: [`Entry ${timeText(trade.entry_time)}`, entry.text] },
+            exit: { time: barTimes[barAt(trade.exit_time)], price: trade.exit_price,
+                    lines: exit ? [`Exit ${timeText(trade.exit_time)}`, exit.text]
+                                : ["Still open", `Last close ${trade.exit_price} (${profit})`] },
+            color: trade.profit >= 0 ? UP : DOWN,
+        });
+    }
+
+    async function zoomToTrade(clicked) {
+        chooseTrade(clicked);
+        if (!await showSymbol(clicked.symbol) || !barTimes.length) return;
+        // another trade of the symbol may have been clicked while its prices were loading
+        const trade = chosenTrade;
+        if (!trade) return;
+        const entry = barAt(trade.entry_time), exit = barAt(trade.exit_time);
         // some bars around it, to see what led to it
         const margin = Math.max(20, Math.round((exit - entry) / 2));
         chart.timeScale().setVisibleRange({
@@ -627,6 +665,7 @@
         sizePanes();
         showRunTabs(false);
         runTrades = [];
+        chooseTrade(null);
     }
 
     // back to the live preview, when the code or the form no longer match the run shown
@@ -1238,6 +1277,7 @@
     async function show(symbol) {
         status.textContent = "Loading...";
         barTimes = [];
+        markTrade();
         try {
             const bars = await getJson(`/api/bars/${encodeURIComponent(symbol)}`);
             if (select.value !== symbol) return;   // another one was chosen meanwhile
@@ -1249,6 +1289,7 @@
                 color: (bar.close >= bar.open ? UP : DOWN) + "80",
             })));
             chart.timeScale().fitContent();
+            markTrade();
             keepInUrl();
             status.textContent = `${bars.length} bars`;
             if (runId && runDone) {

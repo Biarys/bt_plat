@@ -79,7 +79,8 @@ State is on disk so every server process sees it; on start, runs left queued or 
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
 changed settings and a few statistics, shown in the "Past runs" tab, where a click opens a run.
 The form and the optimizer are in a side panel; results are in tabs under the chart (`showTab`), the first three for the run shown.
-The trade list under a run is sortable, and a click zooms the chart to a trade.
+The trade list under a run is sortable, and a click zooms the chart to a trade and marks its entry and exit
+([Middleware/static/trade_highlight.js](Middleware/static/trade_highlight.js)).
 `/symbols` gives the trade statistics of each symbol. Tables like it come from `sortableTable`
 in [Middleware/static/common.js](Middleware/static/common.js), which holds what pages share.
 `/compare?runs=<id>,<id>` draws the equity and drawdown of runs together, with their statistics side by side.

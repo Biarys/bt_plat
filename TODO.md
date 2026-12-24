@@ -122,7 +122,8 @@ earlier items unblock or de-risk later ones.
       and a few statistics. Clicking one opens it.
 - [x] **Optimizer runs from the page** (`Middleware/optimizations.py`): values to vary in the form,
       progress, a sortable table, a heatmap for two values, and a click puts a combination in the form.
-- [x] **Trade list** under a run: every trade, sortable. A click shows it on the chart, zoomed in.
+- [x] **Trade list** under a run: every trade, sortable. A click shows it on the chart, zoomed in, with its
+      entry and exit marked.
 - [x] **Results by symbol** under a run, from `/api/runs/<id>/symbols`.
 - [x] **Compare runs** (`/compare`): equity, drawdown and statistics of up to 8 runs, checked under Past runs.
 - [x] **Page layout**: a top bar, the form in a side panel that can be hidden, and tabs under the chart.
