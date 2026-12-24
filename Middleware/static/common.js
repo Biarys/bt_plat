@@ -28,6 +28,7 @@ function formatStatistic(value, unit) {
 A table sorted by a click on a column's name. columns are [{name, value, text, left}]:
     value(row)  what to sort by, null or undefined if unknown, which goes last either way
     text(row)   what to show, value(row) without it. Negative numbers are red
+    draw(row)   an element to show in place of text
     left        true to align the column left, like text
 onClick(row) is called for a click on a row. Its first cell is a button, so the keyboard works too.
 Returns show(rows). Only the first rows are drawn, with a button for more: a run can have many thousands.
@@ -58,11 +59,12 @@ function sortableTable(table, columns, { sortBy, down = true, onClick, title = "
         const tr = document.createElement("tr");
         tr.title = title;
         tr.classList.toggle("table-active", row === chosen);
-        columns.forEach(({ value, text, left }, i) => {
+        columns.forEach(({ value, text, draw, left }, i) => {
             const td = document.createElement("td");
             const content = text ? text(row) : value(row) ?? "";
             if (i === 0) td.append(Object.assign(document.createElement("button"),
                 { type: "button", className: "btn btn-link btn-sm p-0", textContent: content }));
+            else if (draw) td.append(draw(row));
             else td.textContent = content;
             if (!left) td.className = "text-right" + (value(row) < 0 ? " text-danger" : "");
             tr.append(td);

@@ -11,11 +11,11 @@ from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from . import app
 from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
-from Backtest.statistics import UNITS
+from Backtest.statistics import UNITS, statistics_by_symbol
 from .optimizations import OptimizationService
 from .preview import chart_times as _times, preview, symbol_keys as _symbols
 from .report import numbers, report
-from .runs import RunNotDone, RunNotFound, RunService, strategy_params
+from .runs import RunNotDone, RunNotFound, RunService, _json_number, strategy_params
 from .strategy_code import code_hash, load_strategy, version
 
 # where the chart reads prices from: a ReaderFactory type and its path. Set BT_READER and BT_DATA
@@ -370,6 +370,26 @@ def run_statistics(run_id):
     rows = [{"name": name, "unit": UNITS.get(name), "values": {column: statistics[column].get(name) for column in columns}}
             for name in names]
     return jsonify(columns=columns, rows=rows)
+
+
+# the statistics shown for each symbol of a run
+_SYMBOL_STATISTICS = ("Net profit", "Trades", "Win rate", "Profit factor", "Average trade", "Largest win",
+                      "Largest loss", "Average days held", "Open profit", "Fees")
+
+
+@app.route("/api/runs/<run_id>/symbols")
+def run_symbols(run_id):
+    """
+    The trade statistics of each symbol the run traded, by name: {statistics: [{name, unit}],
+    rows: [{symbol, values: {name: value}}]}. Values are as in /statistics.
+    """
+    trades = _runs().trades(run_id)
+    trades = trades[trades[C.WEIGHT] > 0]
+    trades = trades.assign(**{C.TRADE_DURATION: pd.to_timedelta(trades[C.TRADE_DURATION])})
+    table = statistics_by_symbol(trades)[list(_SYMBOL_STATISTICS)]
+    return jsonify(statistics=[{"name": name, "unit": UNITS[name]} for name in _SYMBOL_STATISTICS],
+                   rows=[{"symbol": symbol, "values": {name: _json_number(value) for name, value in row.items()}}
+                         for symbol, row in table.iterrows()])
 
 
 # the statistics shown for each combination of an optimization, from the summary's All column

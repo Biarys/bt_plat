@@ -280,6 +280,18 @@ class TestChartPage(unittest.TestCase):
         self.page.select_option("#symbol", "AAPL")
         self.wait_for_text("#trades-count", f"^\\({sum(trade['symbol'] == 'AAPL' for trade in trades)}\\)$")
 
+    def test_results_by_symbol(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        expected = self.api(f"/api/runs/{self.run_id}/symbols")["rows"]
+        expected.sort(key=lambda row: -row["values"]["Net profit"])
+        rows = self.page.locator("#by-symbol tbody tr")
+        self.assertEqual(rows.locator("button").all_text_contents(), [row["symbol"] for row in expected])
+        self.assertIn(f"${expected[0]['values']['Net profit']:,.2f}", rows.first.text_content())
+        other = next(row["symbol"] for row in expected if row["symbol"] != "AAPL")
+        rows.filter(has_text=other).locator("button").click()
+        self.wait_for_text("#run-status", f"trades on {other}")
+
     def test_a_new_run_clears_the_old_results(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
         self.wait_for_text("#run-status", "net profit")

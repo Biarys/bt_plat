@@ -136,6 +136,14 @@ class TestApi(unittest.TestCase):
         self.assertEqual(row["unit"], "money")
         self.assertAlmostEqual(row["values"]["All"], summary.loc["Net profit", "All"])
 
+    def test_results_by_symbol(self):
+        result = self.get(f"/api/runs/{self.run_id}/symbols")
+        expected = self.result.statistics.by_symbol
+        self.assertEqual([row["symbol"] for row in result["rows"]], expected.index.tolist())
+        for name in [statistic["name"] for statistic in result["statistics"]]:
+            values = [np.nan if row["values"][name] is None else float(row["values"][name]) for row in result["rows"]]
+            np.testing.assert_allclose(values, expected[name], err_msg=name)
+
     def test_settings_are_the_dataclass(self):
         fields = {field["name"]: field for field in self.get("/api/settings")}
         defaults = Settings()

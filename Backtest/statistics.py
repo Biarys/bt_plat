@@ -66,12 +66,16 @@ class Statistics:
                 _equity_statistics(self.benchmark, drawdown, monthly, held, start_amount), dtype=float)
             self.summary.loc["Excess CAGR", "All"] = (
                 self.summary.loc["CAGR", "All"] - self.summary.loc["CAGR", "Benchmark"])
-        by_symbol = {symbol: _trade_statistics(group) for symbol, group in trades.groupby(C.SYMBOL)}
-        self.by_symbol = pd.DataFrame.from_dict(
-            by_symbol, orient="index", columns=list(_trade_statistics(trades)), dtype=float)
+        self.by_symbol = statistics_by_symbol(trades)
 
     def __repr__(self):
         return self.summary.to_string(float_format=lambda x: f"{x:,.4f}", na_rep="")
+
+
+def statistics_by_symbol(trades):
+    """The trade statistics of each asset, a row per asset. trades must not have skipped ones (Weight 0)."""
+    by_symbol = {symbol: _trade_statistics(group) for symbol, group in trades.groupby(C.SYMBOL)}
+    return pd.DataFrame.from_dict(by_symbol, orient="index", columns=list(_trade_statistics(trades)), dtype=float)
 
 
 def _divide(a, b):

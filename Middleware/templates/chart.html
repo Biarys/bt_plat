@@ -22,6 +22,10 @@
     .run-table td, .run-table th { padding: 0.15rem 0.75rem; }
     .run-table thead th { position: sticky; top: 0; background: #fff; white-space: nowrap; }
     .run-table tbody tr { cursor: pointer; }
+    /* a bar from the middle: losses to the left, gains to the right */
+    .share { position: relative; width: 10rem; height: 0.8rem; margin-top: 0.2rem; }
+    .share::before { content: ""; position: absolute; left: 50%; top: -0.2rem; bottom: -0.2rem; border-left: 1px solid #adb5bd; }
+    .share > div { position: absolute; height: 100%; }
     #report-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem; }
     #report-charts > :first-child { grid-column: 1 / -1; }
     #report-charts .bars { height: 260px; }
@@ -126,6 +130,15 @@
                         <tbody></tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+        <div class="mt-3">
+            <h2 class="h6">Results by symbol</h2>
+            <div class="run-table">
+                <table id="by-symbol" class="table table-sm table-hover small w-auto mb-0">
+                    <thead></thead>
+                    <tbody></tbody>
+                </table>
             </div>
         </div>
         <div class="mt-3">
@@ -397,15 +410,7 @@
     }
 
     async function zoomToTrade(trade) {
-        if (select.value !== trade.symbol) {
-            if (![...select.options].some(option => option.value === trade.symbol)) {
-                status.textContent = `No prices for ${trade.symbol} any more`;
-                return;
-            }
-            await changeSymbol(trade.symbol);
-            if (select.value !== trade.symbol) return;   // another one was chosen meanwhile
-        }
-        if (!barTimes.length) return;
+        if (!await showSymbol(trade.symbol) || !barTimes.length) return;
         const place = time => {
             const i = time === null ? -1 : barTimes.findIndex(bar => bar >= time);
             return i < 0 ? barTimes.length - 1 : i;
@@ -415,7 +420,36 @@
         const margin = Math.max(20, Math.round((exit - entry) / 2));
         chart.timeScale().setVisibleRange({
             from: barTimes[Math.max(entry - margin, 0)], to: barTimes[Math.min(exit + margin, barTimes.length - 1)] });
+    }
+
+    // the trade statistics of each symbol. A click shows the symbol on the chart
+    function showSymbols({ statistics, rows }) {
+        const value = name => row => asNumber(row.values[name]);
+        const most = Math.max(...rows.map(row => Math.abs(row.values["Net profit"]))) || 1;
+        const profitBar = row => {
+            const profit = row.values["Net profit"], width = Math.abs(profit) / most * 50;
+            const box = document.createElement("div"), bar = document.createElement("div");
+            box.className = "share";
+            Object.assign(bar.style, { width: `${width}%`, left: `${profit < 0 ? 50 - width : 50}%`, background: profit < 0 ? DOWN : UP });
+            box.append(bar);
+            return box;
+        };
+        const columns = statistics.map(({ name, unit }) =>
+            ({ name, value: value(name), text: row => formatStatistic(row.values[name], unit) }));
+        columns.splice(1, 0, { name: "Loss or gain", value: value("Net profit"), draw: profitBar, left: true });
+        sortableTable(document.getElementById("by-symbol"), [{ name: "Symbol", value: row => row.symbol, left: true }, ...columns],
+            { sortBy: "Net profit", onClick: row => showSymbol(row.symbol), title: "Show this symbol on the chart" })(rows);
+    }
+
+    // shows it on the chart. False if it can't, or if another one was chosen meanwhile
+    async function showSymbol(symbol) {
+        if (![...select.options].some(option => option.value === symbol)) {
+            status.textContent = `No prices for ${symbol} any more`;
+            return false;
+        }
         document.getElementById("chart").scrollIntoView({ block: "nearest" });
+        if (select.value !== symbol) await changeSymbol(symbol);
+        return select.value === symbol;
     }
 
     const reportBox = document.getElementById("report");
@@ -506,8 +540,8 @@
 
     // the whole run's results: they don't change with the symbol
     async function showRunResult(id) {
-        const [equity, statistics, report, trades] = await Promise.all(
-            ["equity", "statistics", "report", "trades"].map(name => getJson(`/api/runs/${id}/${name}`)));
+        const [equity, statistics, report, trades, symbols] = await Promise.all(
+            ["equity", "statistics", "report", "trades", "symbols"].map(name => getJson(`/api/runs/${id}/${name}`)));
         if (runId !== id) return;
         if (!equitySeries) makeRunPanes();
         equitySeries.setData(equity.map(point => ({ time: point.time, value: point.value })));
@@ -519,6 +553,7 @@
         showReport(report);
         runTrades = trades;
         showTradeList();
+        showSymbols(symbols);
     }
 
     function clearRunResult() {

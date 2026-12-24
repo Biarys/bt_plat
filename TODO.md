@@ -123,6 +123,7 @@ earlier items unblock or de-risk later ones.
 - [x] **Optimizer runs from the page** (`Middleware/optimizations.py`): values to vary in the form,
       progress, a sortable table, a heatmap for two values, and a click puts a combination in the form.
 - [x] **Trade list** under a run: every trade, sortable. A click shows it on the chart, zoomed in.
+- [x] **Results by symbol** under a run, from `/api/runs/<id>/symbols`.
 - [ ] **More of the API**: `/ws/stream` for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the
       natural pub/sub bus between the live-trading process and web workers.
