@@ -9,6 +9,7 @@ or settings, and every combination is run. Each optimization gets a folder, <id>
     spec.json      the spec, with every Settings field filled in
     status.json    as for a run, plus total: the number of combinations. The state can also be
                    stopped, and the rows finished until then are kept
+    strategy.txt   the strategy's file, as for a run
     results.jsonl  a line per finished combination, in the order they finish:
                    {values, statistics (summary's All), error}
     log.txt        what the process printed
@@ -32,7 +33,7 @@ from Backtest.data_reader import ReaderFactory
 from Backtest.optimizer import grid_combinations, run_grid
 from Backtest.settings import Settings
 from .runs import (DONE, FAILED, QUEUED, RUNNING, JobFolder, _check, _check_param, _json_number, _now, _read_json,
-                   _set_status, check_needs, strategy_params)
+                   _save_code, _set_status, check_needs, strategy_params)
 from .strategy_code import load_strategy
 
 STOPPED = "stopped"
@@ -166,6 +167,7 @@ def _optimize(folder, workers, should_stop=lambda: False):
     try:
         spec = _read_json(os.path.join(folder, "spec.json"))
         strategy = load_strategy(spec["strategy"])
+        _save_code(folder, spec["strategy"])   # it may have been edited while this was queued
         reader = ReaderFactory(spec["data"]["reader"], spec["data"]["path"])
         frames = dict(reader.read_data(key) for key in reader.keys)
         combinations = grid_combinations(spec["grid"])

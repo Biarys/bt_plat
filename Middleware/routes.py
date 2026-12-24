@@ -1,4 +1,5 @@
 import dataclasses
+import difflib
 import os
 import threading
 import time
@@ -325,6 +326,22 @@ def run_status(run_id):
     if status["state"] == "done":
         status["statistics"] = service.statistics(run_id)
     return jsonify(status)
+
+
+@app.route("/api/runs/<run_id>/code")
+def run_code(run_id):
+    """
+    The strategy's file as the run used it: {file, code, changes}. changes is a unified diff from it
+    to the file as it is now, "" if they are the same, null if the file is gone. code and changes are
+    null for runs saved before the code was kept.
+    """
+    service = _runs()
+    code, now = service.code(run_id), service.code_now(run_id)
+    file = service.status(run_id).get("code_file")
+    changes = None
+    if code is not None and now is not None:
+        changes = "\n".join(difflib.unified_diff(code.splitlines(), now.splitlines(), "this run", "now", lineterm=""))
+    return jsonify(file=file and os.path.basename(file), code=code, changes=changes)
 
 
 @app.route("/api/runs/<run_id>/trades")

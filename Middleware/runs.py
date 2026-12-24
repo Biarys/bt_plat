@@ -12,8 +12,10 @@ A run is asked for with a spec, plain JSON that is enough to repeat it:
 Each run gets a folder, runs/<id>/:
 
     spec.json        the spec, with every Settings field filled in
-    status.json      state (queued, running, done, failed), times, the error, and code: a hash of
-                     the strategy's file when the run was asked for
+    status.json      state (queued, running, done, failed), times, the error, code: a hash of
+                     the strategy's file, and code_file: where that file is
+    strategy.txt     a copy of the strategy's file as the run used it. Not .py, so that it is never
+                     taken for code to watch or import. Runs saved before don't have it
     trades.csv       result.trade_list
     equity.csv       Equity, Benchmark (statistics.benchmark) and Drawdown_pct
                      (statistics.drawdown), by date. Runs saved before have only Equity
@@ -45,7 +47,7 @@ import pandas as pd
 from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from Backtest.settings import Settings
-from .strategy_code import code_hash, load_strategy, version
+from .strategy_code import load_strategy, source_hash, strategy_source, version
 
 QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 _ID = re.compile(r"[0-9a-f]{12}")
@@ -77,7 +79,8 @@ class JobFolder:
         folder = os.path.join(self.folder, job_id)
         os.makedirs(folder)
         _write_json(os.path.join(folder, "spec.json"), spec)
-        _set_status(folder, QUEUED, id=job_id, created=_now(), code=code_hash(spec["strategy"]))
+        _set_status(folder, QUEUED, id=job_id, created=_now(), code=None)
+        _save_code(folder, spec["strategy"])
         return job_id, folder
 
     def status(self, run_id):
@@ -86,6 +89,14 @@ class JobFolder:
 
     def spec(self, run_id):
         return _read_json(os.path.join(self._path(run_id), "spec.json"))
+
+    def code(self, run_id):
+        """The strategy's file as the run used it, as text. None if the run was saved without it."""
+        return _read_code(os.path.join(self._path(run_id), "strategy.txt"))
+
+    def code_now(self, run_id):
+        """The same file as it is now, even if it can't be loaded. None if it is gone or not known."""
+        return _read_code(self.status(run_id).get("code_file"))
 
     def list_runs(self):
         """The status of every run, newest first."""
@@ -246,6 +257,8 @@ def _execute(spec, folder):
     _set_status(folder, RUNNING, started=_now())
     try:
         strategy = load_strategy(spec["strategy"])
+        # again, since the file may have been edited while the run was queued
+        _save_code(folder, spec["strategy"])
         run = strategy(strategy.__name__, settings=Settings(**spec["settings"]))
         for name, value in spec["params"].items():
             setattr(run, name, value)
@@ -262,6 +275,23 @@ def _execute(spec, folder):
         _set_status(folder, DONE, finished=_now())
     except Exception:
         _set_status(folder, FAILED, finished=_now(), error=traceback.format_exc())
+
+
+def _save_code(folder, strategy):
+    """Copies the strategy's file as it is now into the job's folder, and its hash into the status."""
+    name, content = strategy_source(strategy)
+    if content is None:
+        return
+    with open(os.path.join(folder, "strategy.txt"), "wb") as file:
+        file.write(content)
+    _set_status(folder, _read_json(os.path.join(folder, "status.json"))["state"], code=source_hash(content), code_file=name)
+
+
+def _read_code(path):
+    if path is None or not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as file:
+        return file.read()
 
 
 def _worker_stopped(future, folder):

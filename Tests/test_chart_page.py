@@ -517,6 +517,34 @@ class TestChartPage(unittest.TestCase):
         self.assertTrue(self.page.locator("#preview-error").is_hidden())
         self.errors = [error for error in self.errors if "status of 400" not in error]
 
+    def test_the_code_of_a_run(self):
+        self.addCleanup(self.write_code, LIVE.format(fast=5, name="first"))
+        code = LIVE.format(fast=5, name="first")
+        self.write_code(code)
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "Live")
+        self.wait_for_text("#preview-status", "Live preview of AAPL")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "net profit")
+        run_id = self.query()["run"]
+        self.page.click("#tab-code")
+        self.wait_for_text("#code-status", "live_page_code.py as this run used it. It is the same now")
+        self.assertEqual(self.text("#code"), code)
+        self.assertTrue(self.page.locator("#code-changes-label").is_hidden())
+
+        # broken code still shows what changed, and the run keeps its own
+        self.write_code(code.replace("fast = 5", "fast = = 7"))
+        self.open(f"/chart?symbol=AAPL&run={run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        self.page.click("#tab-code")
+        self.wait_for_text("#code-status", "It changed since")
+        self.assertEqual(self.text("#code"), code)
+        self.page.check("#code-changes")
+        self.assertEqual([line.strip() for line in self.page.locator("#code .removed").all_text_contents()], ["-    fast = 5"])
+        self.assertEqual([line.strip() for line in self.page.locator("#code .added").all_text_contents()], ["+    fast = = 7"])
+        # loading broken code is a 400, which the browser logs
+        self.errors = [error for error in self.errors if "400" not in error]
+
     def test_opening_a_past_run(self):
         self.open("/chart?symbol=AAPL")
         self.page.select_option("#strategy", "SMA long")

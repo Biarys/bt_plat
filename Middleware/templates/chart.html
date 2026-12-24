@@ -63,6 +63,10 @@
     #heatmap { border-collapse: separate; border-spacing: 2px; }
     #heatmap td, #heatmap th { padding: 0.25rem 0.6rem; text-align: right; }
     #heatmap td[data-row]:hover { outline: 2px solid #212529; }
+    #code { max-height: 36rem; overflow: auto; background: #f8f9fa; border: 1px solid #dee2e6; padding: 0.5rem 0.75rem; }
+    #code .added { background: #d4edda; }
+    #code .removed { background: #f8d7da; }
+    #code .place { color: #6c757d; }
     #preview-error { max-height: 14rem; overflow: auto; white-space: pre-wrap; }
 </style>
 {% endblock %}
@@ -118,6 +122,7 @@
             <button id="tab-report" class="nav-link" type="button" role="tab" aria-controls="report">Report</button>
             <button id="tab-symbols" class="nav-link" type="button" role="tab" aria-controls="symbols-box">By symbol</button>
             <button id="tab-trades" class="nav-link" type="button" role="tab" aria-controls="trades-box">Trades <small id="trades-count" class="text-muted"></small></button>
+            <button id="tab-code" class="nav-link" type="button" role="tab" aria-controls="code-box">Code</button>
             <button id="tab-optimization" class="nav-link" type="button" role="tab" aria-controls="optimization-box">Optimization</button>
             <button id="tab-runs" class="nav-link" type="button" role="tab" aria-controls="past-runs">Past runs <small id="runs-status" class="text-muted"></small></button>
         </div>
@@ -166,6 +171,14 @@
                     <tbody></tbody>
                 </table>
             </div>
+        </div>
+        <div id="code-box" class="mb-4" role="tabpanel" aria-labelledby="tab-code" hidden>
+            <div class="d-flex align-items-baseline small mb-1">
+                <span id="code-status" class="text-muted mr-3"></span>
+                <label id="code-changes-label" class="mb-0 mr-3"><input id="code-changes" type="checkbox"> Show what changed since</label>
+                <button id="code-copy" type="button" class="btn btn-link btn-sm p-0">Copy the run's code</button>
+            </div>
+            <pre id="code" class="small mb-0" tabindex="0"></pre>
         </div>
         <div id="optimization-box" class="mb-4" role="tabpanel" aria-labelledby="tab-optimization" hidden>
             <p id="no-optimization" class="small text-muted">Start one under Optimize on the left, or choose an earlier one there.</p>
@@ -479,6 +492,41 @@
             from: barTimes[Math.max(entry - margin, 0)], to: barTimes[Math.min(exit + margin, barTimes.length - 1)] });
     }
 
+    // the strategy's file as the run used it, or how it differs from the file now
+    let runCode = null;
+    const codeChanges = document.getElementById("code-changes");
+    codeChanges.addEventListener("change", drawCode);
+    document.getElementById("code-copy").addEventListener("click", async () => {
+        const codeStatus = document.getElementById("code-status");
+        await navigator.clipboard.writeText(runCode.code)
+            .then(() => { codeStatus.textContent = "Copied"; }, () => { codeStatus.textContent = "The browser didn't allow copying"; });
+    });
+
+    async function showCode(id) {
+        const answer = await getJson(`/api/runs/${id}/code`);
+        if (runId !== id) return;
+        runCode = answer;
+        const { file, code, changes } = runCode;
+        document.getElementById("code-status").textContent =
+            code === null ? "This run was saved before the code was kept"
+            : `${file} as this run used it. ` + (changes === null ? "The file is gone now"
+            : changes ? "It changed since" : "It is the same now");
+        document.getElementById("code-changes-label").hidden = !changes;
+        document.getElementById("code-copy").hidden = document.getElementById("code").hidden = code === null;
+        if (!changes) codeChanges.checked = false;
+        drawCode();
+    }
+
+    function drawCode() {
+        const box = document.getElementById("code");
+        if (!codeChanges.checked) { box.textContent = runCode.code; return; }
+        // the first two lines name the versions, which the colors and the checkbox already tell
+        box.replaceChildren(...runCode.changes.split("\n").slice(2).map(line => {
+            const kind = { "+": "added", "-": "removed", "@": "place" }[line[0]] || "";
+            return Object.assign(document.createElement("div"), { className: kind, textContent: line || " " });
+        }));
+    }
+
     // the trade statistics of each symbol. A click shows the symbol on the chart
     function showSymbols({ statistics, rows }) {
         const value = name => row => asNumber(row.values[name]);
@@ -509,8 +557,8 @@
         return select.value === symbol;
     }
 
-    // The tabs below the chart. The first three show the run, and are off while there is none
-    const RUN_TABS = ["report", "symbols", "trades"];
+    // The tabs below the chart. The first four show the run, and are off while there is none
+    const RUN_TABS = ["report", "symbols", "trades", "code"];
     let tab = null;
 
     function showTab(name) {
@@ -535,6 +583,10 @@
     for (const button of document.querySelectorAll("#tabs button")) {
         button.addEventListener("click", () => showTab(button.id.replace("tab-", "")));
     }
+    // the file may have been saved again since the run was opened
+    document.getElementById("tab-code").addEventListener("click", () => {
+        showCode(runId).catch(error => { document.getElementById("code-status").textContent = error.message; });
+    });
     showTab("runs");
     showRunTabs(false);
 
@@ -637,6 +689,7 @@
     async function showRunResult(id) {
         const [equity, statistics, report, trades, symbols] = await Promise.all(
             ["equity", "statistics", "report", "trades", "symbols"].map(name => getJson(`/api/runs/${id}/${name}`)));
+        await showCode(id);
         if (runId !== id) return;
         if (!equitySeries) makeRunPanes();
         equitySeries.setData(equity.map(point => ({ time: point.time, value: point.value })));
@@ -855,7 +908,8 @@
             if (run.strategy) {
                 strategySelect.value = run.strategy;
                 // makes the params again, so ones the run didn't change go back to their defaults
-                await showParams(run.strategy);
+                // code that can't be loaded now: the preview shows the error, and the run is still shown
+                await showParams(run.strategy).catch(() => paramsBox.replaceChildren());
                 if (runId !== id) return;
             }
             fillForm(run.params, run.settings);

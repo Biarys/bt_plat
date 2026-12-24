@@ -89,7 +89,9 @@ earlier items unblock or de-risk later ones.
         to each worker, so memory holds workers + 1 copies of the universe. A `preload=False`
         option would pass the file reader instead, so each run reads one asset at a time, like
         `run()`. Only helps the file readers (`hdf`, `csv_file`, `csv_files`), not `"at"`.
-- [ ] **Persistence layer**: store runs in a registry keyed by strategy + config hash.
+- [ ] **Persistence layer**: runs from the page are saved in `runs/<id>/` with their spec, results and
+      a copy of the strategy's file. Left: recognizing a repeated run (strategy, `Backtest` code and
+      prices all the same), saving runs made from Python, naming and deleting runs.
 - [x] **Testing**: signals, position sizing, cash, equity, stops and Spark vs pandas are now
       tested on the real data in `Tests/AmiBroker/data`, next to the Excel baselines
       (`Tests/AmiBroker/trades/{Long,Short,Both}`). So are the cash limit and ranking, including

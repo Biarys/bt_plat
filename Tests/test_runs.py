@@ -5,6 +5,7 @@ keeps its error, bad specs are refused, and runs left by a stopped server are ma
 Run from the repo root:
     python -m unittest Tests.test_runs
 """
+import hashlib
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -70,6 +72,45 @@ class TestRuns(unittest.TestCase):
     def test_the_spec_has_every_setting(self):
         settings = self.service.spec(self.run_id)["settings"]
         self.assertEqual(Settings(**settings), Settings(buy_on="Open", buy_delay=1))
+
+    def test_the_code_is_kept(self):
+        with open("main.py", "rb") as file:
+            content = file.read()
+        with open(os.path.join(self.folder, self.run_id, "strategy.txt"), "rb") as file:
+            self.assertEqual(file.read(), content)
+        self.assertEqual(self.service.code(self.run_id), self.service.code_now(self.run_id))
+        self.assertEqual(self.service.status(self.run_id)["code"], hashlib.sha1(content).hexdigest()[:12])
+
+    def test_an_edit_while_the_run_is_queued(self):
+        # the run uses the code it finds when it starts, so that is what must be kept
+        from Middleware.runs import _check, _execute
+        code = tempfile.mkdtemp()
+        path = os.path.join(code, "queued_code.py")
+
+        def write(fast):
+            with open(path, "w") as file:
+                file.write(f"from main import StrategySMALong\n\nclass Queued(StrategySMALong):\n    fast = {fast}\n")
+        sys.path.append(code)
+        try:
+            with mock.patch.dict(os.environ, {"BT_CODE": code}):
+                write(5)
+                spec = _check({**SPEC, "strategy": "queued_code:Queued"})
+                run_id, folder = self.service._create(spec)
+                self.assertIn("fast = 5", self.service.code(run_id))
+                write(10)
+                _execute(spec, folder)
+                status = self.service.status(run_id)
+                self.assertEqual(status["state"], "done", status.get("error"))
+                self.assertIn("fast = 10", self.service.code(run_id))
+                ten = self.service.submit({**SPEC, "params": {"fast": 10}})
+                self.assertEqual(self.service.statistics(run_id), self.service.statistics(ten))
+            os.remove(path)
+            self.assertIsNone(self.service.code_now(run_id))
+            self.assertIn("fast = 10", self.service.code(run_id))
+        finally:
+            sys.path.remove(code)
+            sys.modules.pop("queued_code", None)
+            shutil.rmtree(code)
 
     def test_a_failing_run_keeps_its_error(self):
         run_id = self.service.submit({**SPEC, "strategy": "Tests.test_runs:Broken"})

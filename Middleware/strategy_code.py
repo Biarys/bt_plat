@@ -79,14 +79,24 @@ def load_strategy(path):
                              f"{type(error).__name__}: {error}") from error
 
 
-def code_hash(path):
+def strategy_source(path):
     """
-    Hash of the file a strategy is in, or None if it can't be loaded. Only that file: a change in
-    another one it imports doesn't show.
+    (file, content) of the file a strategy is in, content as bytes. (None, None) if it can't be
+    loaded. Only that file: a change in another one it imports doesn't show.
     """
     try:
-        module = sys.modules[load_strategy(path).__module__]
-        with open(module.__file__, "rb") as file:
-            return hashlib.sha1(file.read()).hexdigest()[:12]
+        name = os.path.abspath(sys.modules[load_strategy(path).__module__].__file__)
+        with open(name, "rb") as file:
+            return name, file.read()
     except (ValueError, KeyError, AttributeError, TypeError, OSError):
-        return None
+        return None, None
+
+
+def source_hash(content):
+    return hashlib.sha1(content).hexdigest()[:12]
+
+
+def code_hash(path):
+    """Hash of the file a strategy is in, or None if it can't be loaded."""
+    _, content = strategy_source(path)
+    return None if content is None else source_hash(content)

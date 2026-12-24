@@ -70,7 +70,7 @@ Runs from the page go through [Middleware/runs.py](Middleware/runs.py) (`RunServ
 queues it in a process pool (`BT_WORKERS`, default 2; 0 runs inside the request), and returns
 the id at once. The worker writes `runs/<id>/` (gitignored, `BT_RUNS`): `spec.json`,
 `status.json` (queued, running, done or failed with the traceback), `trades.csv`, `equity.csv`
-(Equity, Benchmark, Drawdown_pct), `statistics.json` (infinity as "inf"). `GET /api/runs/<id>`
+(Equity, Benchmark, Drawdown_pct), `statistics.json` (infinity as "inf"). `strategy.txt` is a copy of the strategy's file as the run used it (`/code`, the Code tab, with a diff to the file now). `GET /api/runs/<id>`
 gives the status and statistics, `/trades?symbol=`, `/equity` and `/statistics` (rows with a unit
 from `UNITS` in [Backtest/statistics.py](Backtest/statistics.py), which a new statistic needs) the
 rest. The chart adds equity and benchmark (log scale) and drawdown panes, a statistics table and, from `/report` ([Middleware/report.py](Middleware/report.py)),
@@ -78,7 +78,7 @@ monthly and yearly returns and trade histograms, drawn with Apache ECharts 6.1.0
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
 changed settings and a few statistics, shown in the "Past runs" tab, where a click opens a run.
-The form and the optimizer are in a side panel; results are in tabs under the chart (`showTab`), the first three for the run shown.
+The form and the optimizer are in a side panel; results are in tabs under the chart (`showTab`), the first four for the run shown.
 The trade list under a run is sortable, and a click zooms the chart to a trade and marks its entry and exit
 ([Middleware/static/trade_highlight.js](Middleware/static/trade_highlight.js)).
 `/symbols` gives the trade statistics of each symbol. Tables like it come from `sortableTable`
