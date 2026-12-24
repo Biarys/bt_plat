@@ -343,6 +343,23 @@ class TestChartPage(unittest.TestCase):
         self.assertTrue(self.page.locator("#statistics").is_hidden())
         self.assertTrue(self.page.locator("#report").is_hidden())
 
+    def test_the_arrows_are_drawn_where_they_belong(self):
+        # AA's equity starts before AAPL's prices, which moves AAPL's bars to the right
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        self.wait_for_text("#preview-status", "Live preview of AAPL")
+        self.page.evaluate("chart.timeScale().setVisibleRange({from: '2019-01-02', to: '2020-01-02'})")
+
+        def picture():
+            self.page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            return self.page.evaluate("chart.takeScreenshot().toDataURL()")
+        drawn = picture()
+        # placing them again changes nothing, and there are some to see
+        self.page.evaluate("markers.setMarkers(markers.markers())")
+        self.assertTrue(picture() == drawn, "the arrows were in the wrong place")
+        self.page.evaluate("markers.setMarkers([])")
+        self.assertFalse(picture() == drawn, "no arrows")
+
     def test_changing_symbol_after_a_run(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
         self.wait_for_text("#run-status", "net profit")

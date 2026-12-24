@@ -606,6 +606,7 @@
             .map(point => ({ time: point.time, value: point.benchmark })));
         drawdownSeries.setData(equity.filter(point => "drawdown" in point)
             .map(point => ({ time: point.time, value: point.drawdown * 100 })));
+        placeMarkers();
         showRunTabs(true);   // first, a hidden chart has no size
         showStatistics(statistics);
         showReport(report);
@@ -614,10 +615,15 @@
         showSymbols(symbols);
     }
 
+    // the arrows keep their place on the time axis, so they must be placed again when another series
+    // adds or removes times before the first bar, as the equity does
+    const placeMarkers = () => markers.setMarkers(markers.markers());
+
     function clearRunResult() {
         // a pane goes with its last series
         for (const series of [equitySeries, benchmarkSeries, drawdownSeries]) if (series) chart.removeSeries(series);
         equitySeries = benchmarkSeries = drawdownSeries = null;
+        placeMarkers();
         sizePanes();
         showRunTabs(false);
         runTrades = [];
