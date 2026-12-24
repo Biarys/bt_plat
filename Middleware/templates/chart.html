@@ -8,14 +8,32 @@
         crossorigin="anonymous"></script>
 <script src="{{ url_for('static', filename='common.js') }}"></script>
 <style>
-    /* side by side, or below each other if the window is narrow */
-    #report-tables { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem 2rem; }
+    #layout { display: flex; align-items: flex-start; }
+    #panel { flex: 0 0 300px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 0.75rem;
+             border-right: 1px solid #dee2e6; }
+    #panel > label, #optimizer > label { font-size: 0.8rem; margin-bottom: 0; }
+    #panel pre { white-space: pre-wrap; }
+    #layout > main { flex: 1 1 0; min-width: 0; padding: 0.5rem 1rem; }
+    #tabs .nav-link:disabled { color: #adb5bd; }
+    #tabs .nav-link { background: none; }
+    #tabs .nav-link.active { background: #fff; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem 0.75rem; }
+    .fields .form-group { margin: 0; min-width: 0; }
+    .fields label { font-size: 0.8rem; margin-bottom: 0; overflow-wrap: anywhere; }
+    /* side by side, the months scroll if there is no room for all */
+    #report-tables { display: flex; align-items: flex-start; gap: 1rem 1.5rem; }
+    #monthly-side { min-width: 0; }
+    @media (max-width: 991px) {
+        #layout, #report-tables { flex-direction: column; }
+        #panel { flex: none; position: static; width: 100%; max-height: none; border-right: 0; }
+        #layout > main, #monthly-side { width: 100%; }
+    }
     #monthly-box { max-height: 48rem; overflow: auto; }
     #monthly { border-collapse: separate; border-spacing: 2px; }
-    #monthly td, #monthly th { padding: 0.15rem 0.5rem; text-align: right; }
+    #monthly td, #monthly th { padding: 0.15rem 0.35rem; text-align: right; }
     #monthly thead th { position: sticky; top: 0; background: #fff; }
     #monthly td:last-child { font-weight: 600; }
-    .run-table { max-height: 24rem; overflow: auto; }
+    .run-table { max-height: 36rem; overflow: auto; }
     .run-table td, .run-table th { padding: 0.15rem 0.75rem; }
     .run-table thead th { position: sticky; top: 0; background: #fff; white-space: nowrap; }
     .run-table tbody tr { cursor: pointer; }
@@ -23,18 +41,20 @@
     .share { position: relative; width: 10rem; height: 0.8rem; margin-top: 0.2rem; }
     .share::before { content: ""; position: absolute; left: 50%; top: -0.2rem; bottom: -0.2rem; border-left: 1px solid #adb5bd; }
     .share > div { position: absolute; height: 100%; }
-    #report-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem; }
+    #report-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 1rem; }
     #report-charts > :first-child { grid-column: 1 / -1; }
     #report-charts .bars { height: 260px; }
-    #chart { height: 80vh; min-height: 560px; }
-    #statistics td, #statistics th { padding: 0.15rem 0.75rem; text-align: right; }
+    #chart { height: 68vh; min-height: 480px; }
+    #statistics td, #statistics th { padding: 0.15rem 0.5rem; white-space: nowrap; text-align: right; }
     #statistics td:first-child, #statistics th:first-child { text-align: left; }
-    #runs-box { max-height: 20rem; overflow-y: auto; }
+    #runs-box { max-height: 36rem; overflow-y: auto; }
     #runs tbody tr { cursor: pointer; }
     #runs td, #runs th { padding: 0.15rem 0.75rem; }
-    #grid input[type=number] { width: 7rem; }
-    #grid label { font-size: 0.8rem; margin: 0 0.4rem 0 0.75rem; }
-    #results-box { max-height: 24rem; overflow: auto; }
+    #grid > div { border-top: 1px solid #dee2e6; margin-top: 0.5rem; padding-top: 0.5rem; }
+    #grid .values { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 0.5rem; }
+    #grid .values > :only-child { grid-column: 1 / -1; }
+    #grid label { font-size: 0.8rem; margin: 0.25rem 0 0; }
+    #results-box { max-height: 36rem; overflow: auto; }
     #results tbody tr, #heatmap td[data-row] { cursor: pointer; }
     #results td, #results th { padding: 0.15rem 0.75rem; }
     #results th button { font-weight: inherit; }
@@ -43,104 +63,98 @@
     #heatmap td, #heatmap th { padding: 0.25rem 0.6rem; text-align: right; }
     #heatmap td[data-row]:hover { outline: 2px solid #212529; }
     #preview-error { max-height: 14rem; overflow: auto; white-space: pre-wrap; }
-    #options .form-group { margin-right: 1rem; }
-    #options label { font-size: 0.8rem; margin-bottom: 0; }
-    #options input[type=number], #options select { width: 8rem; }
 </style>
 {% endblock %}
 {% block content %}
-<div class="container-fluid">
-    <div class="form-inline my-2">
-        <label for="symbol" class="mr-2">Symbol</label>
-        <select id="symbol" class="form-control"></select>
-        <span id="status" class="ml-3 text-muted"></span>
-    </div>
-    <div class="form-inline my-2">
-        <label for="strategy" class="mr-2">Strategy</label>
-        <select id="strategy" class="form-control"></select>
-        <button id="run" class="btn btn-primary ml-2">Run</button>
-        <span id="run-status" class="ml-3 text-muted"></span>
-    </div>
-    <details id="options" class="mb-2">
-        <summary>Params and settings <small class="text-muted">(changed values only are sent)</small></summary>
-        <div class="d-flex flex-wrap mt-2" id="params"></div>
-        <div class="d-flex flex-wrap" id="settings"></div>
-    </details>
-    <details id="optimizer" class="mb-2">
-        <summary>Optimize <small id="optimize-status" class="text-muted"></small></summary>
-        <div class="small text-muted mt-2">
-            Every combination of these values is run. The rest comes from Params and settings.
-            Start 5, stop 20, step 5 tries 5, 10, 15 and 20.
+<div id="layout">
+    <aside id="panel">
+        <label for="symbol">Symbol <span id="status" class="text-muted ml-1"></span></label>
+        <select id="symbol" class="form-control form-control-sm"></select>
+        <label for="strategy" class="mt-2">Strategy</label>
+        <select id="strategy" class="form-control form-control-sm"></select>
+        <div id="options">
+            <div id="params" class="fields mt-2"></div>
+            <button id="run" class="btn btn-primary btn-sm btn-block mt-2">Run</button>
+            <div id="run-status" class="small text-muted mt-1"></div>
+            <details class="mt-2">
+                <summary>Settings</summary>
+                <div id="settings" class="fields mt-1"></div>
+            </details>
         </div>
-        <div id="grid"></div>
-        <div class="form-inline mt-1">
-            <button id="grid-add" type="button" class="btn btn-outline-secondary btn-sm">Add a value to vary</button>
-            <button id="optimize" type="button" class="btn btn-primary btn-sm ml-2">Optimize</button>
-            <button id="optimize-stop" type="button" class="btn btn-outline-danger btn-sm ml-2" hidden>Stop</button>
-            <span id="grid-size" class="small text-muted ml-2"></span>
-            <label for="optimizations" class="small ml-4 mr-2">Earlier</label>
-            <select id="optimizations" class="form-control form-control-sm"></select>
-        </div>
-        <pre id="optimize-error" class="alert alert-danger small mt-2 mb-1" hidden></pre>
-        <div id="heatmap-box" class="mt-2" hidden>
-            <table id="heatmap" class="small">
-                <caption class="py-1" style="caption-side: top"></caption>
-                <thead></thead>
-                <tbody></tbody>
-            </table>
-        </div>
-        <div id="results-box" class="mt-2" hidden>
-            <table id="results" class="table table-sm table-hover small w-auto mb-0">
-                <thead></thead>
-                <tbody></tbody>
-            </table>
-        </div>
-    </details>
-    <details id="past-runs" class="mb-2">
-        <summary>Past runs <small id="runs-status" class="text-muted"></small></summary>
-        <a id="compare" class="btn btn-outline-primary btn-sm mt-2 disabled">Check two or more to compare</a>
-        <div id="runs-box" class="mt-2">
-            <table id="runs" class="table table-sm table-hover small w-auto mb-0">
-                <thead></thead>
-                <tbody></tbody>
-            </table>
-        </div>
-    </details>
-    <div id="preview-status" class="small text-muted">&nbsp;</div>
-    <pre id="preview-error" class="alert alert-danger small mb-1" hidden></pre>
-    <div id="hover" class="small text-muted mb-1">&nbsp;</div>
-    <div id="chart"></div>
-    <p class="small text-muted mt-2">
-        Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
-        Copyright (c) 2025 TradingView, Inc.
-    </p>
-    <div id="report" class="mb-4" hidden>
-        <div id="report-tables">
-            <table id="statistics" class="table table-sm table-striped small w-auto mb-0" hidden>
-                <thead></thead>
-                <tbody></tbody>
-            </table>
-            <div>
-                <h2 class="h6">Monthly returns</h2>
-                <div id="monthly-box">
-                    <table id="monthly" class="small">
-                        <thead></thead>
-                        <tbody></tbody>
-                    </table>
-                </div>
+        <details id="optimizer" class="mt-3">
+            <summary>Optimize</summary>
+            <div class="small text-muted mt-1">
+                Every combination of these values is run. The rest comes from the fields above.
+                Start 5, stop 20, step 5 tries 5, 10, 15 and 20.
             </div>
+            <div id="grid"></div>
+            <button id="grid-add" type="button" class="btn btn-outline-secondary btn-sm mt-2">Add a value to vary</button>
+            <div id="grid-size" class="small text-muted mt-1"></div>
+            <button id="optimize" type="button" class="btn btn-primary btn-sm btn-block mt-1">Optimize</button>
+            <button id="optimize-stop" type="button" class="btn btn-outline-danger btn-sm btn-block mt-1" hidden>Stop</button>
+            <div id="optimize-status" class="small text-muted mt-1"></div>
+            <pre id="optimize-error" class="alert alert-danger small mt-2 mb-1" hidden></pre>
+            <label for="optimizations" class="mt-2">Earlier ones</label>
+            <select id="optimizations" class="form-control form-control-sm"></select>
+        </details>
+    </aside>
+    <main>
+        <div class="d-flex align-items-baseline">
+            <button id="panel-toggle" type="button" class="btn btn-link btn-sm p-0 mr-3 text-nowrap" aria-controls="panel"></button>
+            <span id="preview-status" class="small text-muted">&nbsp;</span>
         </div>
-        <div class="mt-3">
-            <h2 class="h6">Results by symbol</h2>
-            <div class="run-table">
-                <table id="by-symbol" class="table table-sm table-hover small w-auto mb-0">
+        <pre id="preview-error" class="alert alert-danger small mb-1" hidden></pre>
+        <div id="hover" class="small text-muted mb-1">&nbsp;</div>
+        <div id="chart"></div>
+        <p class="small text-muted mt-1 mb-2">
+            Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>,
+            Copyright (c) 2025 TradingView, Inc.
+        </p>
+        <div id="tabs" class="nav nav-tabs mb-3" role="tablist">
+            <button id="tab-report" class="nav-link" type="button" role="tab" aria-controls="report">Report</button>
+            <button id="tab-symbols" class="nav-link" type="button" role="tab" aria-controls="symbols-box">By symbol</button>
+            <button id="tab-trades" class="nav-link" type="button" role="tab" aria-controls="trades-box">Trades <small id="trades-count" class="text-muted"></small></button>
+            <button id="tab-optimization" class="nav-link" type="button" role="tab" aria-controls="optimization-box">Optimization</button>
+            <button id="tab-runs" class="nav-link" type="button" role="tab" aria-controls="past-runs">Past runs <small id="runs-status" class="text-muted"></small></button>
+        </div>
+        <div id="report" class="mb-4" role="tabpanel" aria-labelledby="tab-report" hidden>
+            <div id="report-tables">
+                <table id="statistics" class="table table-sm table-striped small w-auto mb-0">
                     <thead></thead>
                     <tbody></tbody>
                 </table>
+                <div id="monthly-side">
+                    <h2 class="h6">Monthly returns</h2>
+                    <div id="monthly-box">
+                        <table id="monthly" class="small">
+                            <thead></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div id="report-charts" class="mt-3">
+                <div>
+                    <h2 class="h6">Yearly returns</h2>
+                    <div id="yearly" class="bars"></div>
+                </div>
+                <div>
+                    <h2 class="h6">Trades by return</h2>
+                    <div id="trade-returns" class="bars"></div>
+                </div>
+                <div>
+                    <h2 class="h6">Trades by days held</h2>
+                    <div id="days-held" class="bars"></div>
+                </div>
             </div>
         </div>
-        <div class="mt-3">
-            <h2 class="h6 d-inline-block mr-3">Trades <small id="trades-count" class="text-muted"></small></h2>
+        <div id="symbols-box" class="run-table mb-4" role="tabpanel" aria-labelledby="tab-symbols" hidden>
+            <table id="by-symbol" class="table table-sm table-hover small w-auto mb-0">
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <div id="trades-box" class="mb-4" role="tabpanel" aria-labelledby="tab-trades" hidden>
             <label class="small"><input id="trades-shown-only" type="checkbox"> Only the symbol on the chart</label>
             <div class="run-table">
                 <table id="trades" class="table table-sm table-hover small w-auto mb-0">
@@ -149,21 +163,32 @@
                 </table>
             </div>
         </div>
-        <div id="report-charts" class="mt-3">
-            <div>
-                <h2 class="h6">Yearly returns</h2>
-                <div id="yearly" class="bars"></div>
+        <div id="optimization-box" class="mb-4" role="tabpanel" aria-labelledby="tab-optimization" hidden>
+            <p id="no-optimization" class="small text-muted">Start one under Optimize on the left, or choose an earlier one there.</p>
+            <div id="heatmap-box" class="mb-2" hidden>
+                <table id="heatmap" class="small">
+                    <caption class="py-1" style="caption-side: top"></caption>
+                    <thead></thead>
+                    <tbody></tbody>
+                </table>
             </div>
-            <div>
-                <h2 class="h6">Trades by return</h2>
-                <div id="trade-returns" class="bars"></div>
-            </div>
-            <div>
-                <h2 class="h6">Trades by days held</h2>
-                <div id="days-held" class="bars"></div>
+            <div id="results-box" hidden>
+                <table id="results" class="table table-sm table-hover small w-auto mb-0">
+                    <thead></thead>
+                    <tbody></tbody>
+                </table>
             </div>
         </div>
-    </div>
+        <div id="past-runs" class="mb-4" role="tabpanel" aria-labelledby="tab-runs" hidden>
+            <a id="compare" class="btn btn-outline-primary btn-sm mb-2 disabled">Check two or more to compare</a>
+            <div id="runs-box">
+                <table id="runs" class="table table-sm table-hover small w-auto mb-0">
+                    <thead></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
 </div>
 <script>
     const UP = "#26a69a", DOWN = "#ef5350";
@@ -375,7 +400,6 @@
             }
             return tr;
         }));
-        statisticsTable.hidden = false;
     }
 
     // every trade of the run shown. A click shows the trade on the chart
@@ -443,12 +467,50 @@
         return select.value === symbol;
     }
 
-    const reportBox = document.getElementById("report");
+    // The tabs below the chart. The first three show the run, and are off while there is none
+    const RUN_TABS = ["report", "symbols", "trades"];
+    let tab = null;
+
+    function showTab(name) {
+        tab = name;
+        for (const button of document.querySelectorAll("#tabs button")) {
+            const chosen = button.id === `tab-${name}`;
+            button.classList.toggle("active", chosen);
+            button.setAttribute("aria-selected", chosen);
+            document.getElementById(button.getAttribute("aria-controls")).hidden = !chosen;
+        }
+    }
+
+    function showRunTabs(on) {
+        for (const name of RUN_TABS) document.getElementById(`tab-${name}`).disabled = !on;
+        if (!on) document.getElementById("trades-count").textContent = "";
+        // the tab chosen last stays, if it can
+        if (on && !RUN_TABS.includes(tab)) showTab(lastRunTab);
+        if (!on && RUN_TABS.includes(tab)) { lastRunTab = tab; showTab("runs"); }
+    }
+    let lastRunTab = "report";
+
+    for (const button of document.querySelectorAll("#tabs button")) {
+        button.addEventListener("click", () => showTab(button.id.replace("tab-", "")));
+    }
+    showTab("runs");
+    showRunTabs(false);
+
+    // the panel with the form can be hidden, for a wider chart
+    const panelToggle = document.getElementById("panel-toggle");
+    function showPanel(on) {
+        document.getElementById("panel").hidden = !on;
+        panelToggle.textContent = on ? "Hide the form" : "Show the form";
+        panelToggle.setAttribute("aria-expanded", on);
+        localStorage.setItem("panel", on ? "shown" : "hidden");
+    }
+    showPanel(localStorage.getItem("panel") !== "hidden");
+    panelToggle.addEventListener("click", () => showPanel(document.getElementById("panel").hidden));
+
     const percent = (value, digits = 1) => `${(value * 100).toFixed(digits).replace(/^-(0\.?0*)$/, "$1")}%`;
 
     // Monthly and yearly returns and the trade histograms, see /api/runs/<id>/report
     function showReport({ monthly, yearly, trade_returns, days_held }) {
-        reportBox.hidden = false;   // first, a hidden chart has no size
         showMonthly(monthly, yearly);
         const names = yearly.map(({ year }) => String(year));
         const series = [{ name: "Strategy", color: EQUITY, data: yearly.map(({ value }) => value) }];
@@ -540,6 +602,7 @@
             .map(point => ({ time: point.time, value: point.benchmark })));
         drawdownSeries.setData(equity.filter(point => "drawdown" in point)
             .map(point => ({ time: point.time, value: point.drawdown * 100 })));
+        showRunTabs(true);   // first, a hidden chart has no size
         showStatistics(statistics);
         showReport(report);
         runTrades = trades;
@@ -552,8 +615,7 @@
         for (const series of [equitySeries, benchmarkSeries, drawdownSeries]) if (series) chart.removeSeries(series);
         equitySeries = benchmarkSeries = drawdownSeries = null;
         sizePanes();
-        statisticsTable.hidden = true;
-        reportBox.hidden = true;
+        showRunTabs(false);
         runTrades = [];
     }
 
@@ -827,14 +889,13 @@
 
     function addGridRow() {
         const row = document.createElement("div");
-        row.className = "form-inline mt-1";
         const name = Object.assign(document.createElement("select"), { className: "form-control form-control-sm" });
         name.setAttribute("aria-label", "Param or setting to vary");
-        const values = document.createElement("span");
-        values.className = "form-inline";
+        const values = document.createElement("div");
+        values.className = "values";
         name.addEventListener("change", () => { showValueFields(row); showGridSize(); });
         const remove = Object.assign(document.createElement("button"),
-            { type: "button", className: "btn btn-link btn-sm", textContent: "Remove" });
+            { type: "button", className: "btn btn-link btn-sm p-0", textContent: "Remove" });
         remove.addEventListener("click", () => { row.remove(); showGridSize(); });
         row.append(name, values, remove);
         grid.append(row);
@@ -863,7 +924,7 @@
             const label = Object.assign(document.createElement("label"), { textContent: text });
             const field = Object.assign(document.createElement("input"), attributes);
             if (field.type === "checkbox") { field.className = "mr-1"; label.prepend(field); }
-            else { field.className = "form-control form-control-sm ml-1"; label.append(field); }
+            else { field.className = "form-control form-control-sm"; label.append(field); }
             box.append(label);
         };
         if (choices) for (const choice of choices) add(choice, { type: "checkbox", value: choice });
@@ -977,6 +1038,8 @@
         optimization = { id };
         showOptimizeError("");
         optimizeStatus.textContent = "Loading...";
+        showTab("optimization");
+        byId("no-optimization").hidden = true;
         byId("results-box").hidden = byId("heatmap-box").hidden = stopButton.hidden = true;
         stopButton.disabled = false;
         let shown = -1;

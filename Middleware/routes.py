@@ -4,7 +4,7 @@ import threading
 import time
 
 import pandas as pd
-from flask import Response, abort, current_app, jsonify, render_template, request
+from flask import Response, abort, current_app, jsonify, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
 from Backtest import constants as C
@@ -88,7 +88,7 @@ def _date(value, name):
 @app.route("/")
 @app.route("/index")
 def index():
-    return render_template("base.html")
+    return redirect(url_for("chart"))
 
 
 @app.route("/chart")

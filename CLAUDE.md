@@ -77,7 +77,8 @@ rest. The chart adds equity and benchmark (log scale) and drawdown panes, a stat
 monthly and yearly returns and trade histograms, drawn with Apache ECharts 6.1.0 (pinned the same way). Strategies the page can run are `BT_STRATEGIES`, name -> `module:Class`.
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
-changed settings and a few statistics, shown under "Past runs", where a click opens a run.
+changed settings and a few statistics, shown in the "Past runs" tab, where a click opens a run.
+The form and the optimizer are in a side panel; results are in tabs under the chart (`showTab`), the first three for the run shown.
 The trade list under a run is sortable, and a click zooms the chart to a trade.
 `/symbols` gives the trade statistics of each symbol. Tables like it come from `sortableTable`
 in [Middleware/static/common.js](Middleware/static/common.js), which holds what pages share.

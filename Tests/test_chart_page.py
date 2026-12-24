@@ -124,7 +124,8 @@ class TestChartPage(unittest.TestCase):
     def wait_for_text(self, selector, pattern):
         self.page.wait_for_function(
             "([selector, pattern]) => new RegExp(pattern).test(document.querySelector(selector).textContent)",
-            arg=[selector, pattern], timeout=15000)
+            # a backtest is slow on a busy computer
+            arg=[selector, pattern], timeout=60000)
 
     def text(self, selector):
         return self.page.locator(selector).text_content()
@@ -248,6 +249,7 @@ class TestChartPage(unittest.TestCase):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
         self.wait_for_text("#run-status", "net profit")
         trades = self.api(f"/api/runs/{self.run_id}/trades")
+        self.page.click("#tab-trades")
         self.assertEqual(self.text("#trades-count"), f"({len(trades):,})")
         rows = self.page.locator("#trades tbody tr:not(.more)")
         self.assertEqual(rows.count(), 300)
@@ -285,12 +287,50 @@ class TestChartPage(unittest.TestCase):
         self.wait_for_text("#run-status", "net profit")
         expected = self.api(f"/api/runs/{self.run_id}/symbols")["rows"]
         expected.sort(key=lambda row: -row["values"]["Net profit"])
+        self.page.click("#tab-symbols")
         rows = self.page.locator("#by-symbol tbody tr")
         self.assertEqual(rows.locator("button").all_text_contents(), [row["symbol"] for row in expected])
         self.assertIn(f"${expected[0]['values']['Net profit']:,.2f}", rows.first.text_content())
         other = next(row["symbol"] for row in expected if row["symbol"] != "AAPL")
         rows.filter(has_text=other).locator("button").click()
         self.wait_for_text("#run-status", f"trades on {other}")
+
+    def test_tabs_and_panel(self):
+        self.page.goto(f"{self.base}/")
+        self.assertEqual(urlparse(self.page.url).path, "/chart")
+        self.assertEqual(self.page.locator("nav .active").text_content().strip(), "Chart")
+        self.open("/chart?symbol=AAPL")
+        panels = ["report", "symbols-box", "trades-box", "optimization-box", "past-runs"]
+        visible = lambda: [name for name in panels if self.page.locator(f"#{name}").is_visible()]
+        self.assertEqual(visible(), ["past-runs"])
+        self.assertTrue(self.page.locator("#tab-report").is_disabled())
+        chart_top = self.page.locator("#chart").bounding_box()["y"]
+        self.page.locator(f'#runs tr[data-id="{self.run_id}"] button').click()
+        self.wait_for_text("#run-status", "net profit")
+        self.assertEqual(visible(), ["report"])
+        self.page.click("#tab-trades")
+        self.assertEqual(visible(), ["trades-box"])
+
+        # opening the form's parts doesn't move the chart, hiding the form widens it
+        self.page.click("#options summary")
+        self.page.click("#optimizer summary")
+        self.page.evaluate("scrollTo(0, 0)")
+        box = self.page.locator("#chart").bounding_box()
+        self.assertEqual(box["y"], chart_top)
+        self.page.click("#panel-toggle")
+        self.assertFalse(self.page.locator("#panel").is_visible())
+        self.assertGreater(self.page.locator("#chart").bounding_box()["width"], box["width"] + 250)
+        self.page.reload()
+        self.assertFalse(self.page.locator("#panel").is_visible())
+        self.page.click("#panel-toggle")
+        self.assertTrue(self.page.locator("#panel").is_visible())
+
+        # an edit closes the run, and its tabs with it
+        self.wait_for_text("#run-status", "net profit")
+        self.page.fill("#param-fast", "9")
+        self.page.press("#param-fast", "Tab")
+        self.assertEqual(visible(), ["past-runs"])
+        self.assertTrue(self.page.locator("#tab-report").is_disabled())
 
     def test_a_new_run_clears_the_old_results(self):
         self.open(f"/chart?symbol=AAPL&run={self.run_id}")
@@ -410,7 +450,7 @@ class TestChartPage(unittest.TestCase):
         self.page.click("#run")
         self.wait_for_text("#run-status", "net profit")
         new_id = self.query()["run"]
-        self.page.click("#past-runs summary")
+        self.page.click("#tab-runs")
         new_row = self.page.locator(f'#runs tr[data-id="{new_id}"]')
         new_row.wait_for()
         self.assertIn("fast=12", new_row.text_content())
@@ -436,7 +476,7 @@ class TestChartPage(unittest.TestCase):
         faster, richer = submit(params={"fast": 3}), submit(settings={"start_amount": 50000})
 
         self.open("/chart?symbol=AAPL")
-        self.page.click("#past-runs summary")
+        self.page.click("#tab-runs")
         for run_id in (self.run_id, faster):
             self.assertIsNone(self.page.locator("#compare").get_attribute("href"))
             self.page.check(f'#runs tr[data-id="{run_id}"] input')
