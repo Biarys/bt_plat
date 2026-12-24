@@ -96,12 +96,15 @@ class PandasEngine(Engine):
             raise
 
     @staticmethod
-    def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None, member=None): #for single asset
+    def _processing(data, settings, logic_func, postprocessing_func, custom_stop_size=None, member=None,
+                    keep_plots=False): #for single asset
         """
         Pure function:
         Loop through files -> Generate signals -> Find transaction prices -> Match buys and sells
         Returns a SingleAssetResult containing all generated data for the asset.
         member is the asset's universe column, added to its prices as C.IN_UNIVERSE before logic.
+        keep_plots returns what logic gave to cond.plot. A backtest doesn't use it, so it leaves
+        it out and doesn't hold every asset's lines in memory.
         """
         name = data[0]
         current_asset = data[1]
@@ -141,6 +144,9 @@ class PandasEngine(Engine):
                 trades=trades_dict["trades"],
                 entry_rank=match_entry_ranks(rep, local_cond.rank, trans_prices_dict)
             )
+
+            if keep_plots:
+                res.plots = local_cond.plots
 
             if settings.position_size_type == "custom":
                  res.custom_stop = _prep_and_agg_custom_stops(pd.DataFrame(), custom_stop_size, name)

@@ -54,8 +54,8 @@ and link under the chart). Data comes from `/api/symbols` and `/api/bars/<symbol
 (environment variables, default `csv_files` and `Tests/MultiCharts/data`):
 
 ```bash
-uv run flask --app Middleware run --debug   # or ./start_flask.ps1 on Windows
-uv run python -m unittest Tests.test_api Tests.test_runs
+uv run flask --app Middleware run            # --debug, or Middleware/start_flask.ps1, to work on the app itself
+uv run python -m unittest Tests.test_api Tests.test_runs Tests.test_preview
 uv run playwright install chromium            # once, for the browser tests below
 uv run python -m unittest Tests.test_chart_page
 ```
@@ -77,6 +77,15 @@ rest. The chart adds equity and benchmark (log scale) and drawdown panes and a s
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
 changed settings and a few statistics, shown under "Past runs", where a click opens a run.
+**Live preview**: the chart draws the shown symbol's `cond.plot` lines and its signals from the code on
+disk, without a backtest. `POST /api/preview` runs [Middleware/preview.py](Middleware/preview.py) in a
+new Python process (about 1 s), which calls `PandasEngine._processing(keep_plots=True)`; a code error
+is a 200 with `{error, traceback}`. `GET /api/code` (server-sent events) tells the page when a `.py`
+file under `BT_CODE` (default the working folder) is saved. The arrows are signals until a run is
+done, then its trades; an edit or a changed form value closes the run. Load strategies only with
+`load_strategy` ([Middleware/strategy_code.py](Middleware/strategy_code.py)), which imports them again after an
+edit. Changes to `Backtest` or `Middleware` still need a server restart (`--debug` does it, and stops
+running backtests).
 The web app is a local, one-user interface to the backtester, so the page should in time offer
 whatever the Python API does. The chart's form lists `/api/settings` (Settings fields; not yet
 `backtest_engine`, `use_complete_candles_only` and `custom` sizing) and `/api/strategies/<name>` params, and sends only
@@ -172,6 +181,9 @@ it lacks are not members, with a warning. Save with `result.universe.to_csv(path
 `cond.rank` (optional numeric Series, highest first) decides which entries get cash first when
 several assets enter on one bar; an entry that costs more than the cash left is skipped. Long-only and short-only are both fine - `Cond._combine()` fills
 missing legs with `False`.
+
+`cond.plot(name, series, pane="price", color=None)` draws a line on the chart page, over the candles or
+in a pane of its own. Backtests ignore it.
 
 Indicators ([Backtest/indicators.py](Backtest/indicators.py)) subclass `Indicator` and do their
 work in `__call__`, so strategy code reads `sma5()` rather than `sma5`. They return a Series; `SMA` takes

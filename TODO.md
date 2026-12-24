@@ -103,14 +103,10 @@ earlier items unblock or de-risk later ones.
       Lightweight Charts 5.4.0, from `/api/symbols` and `/api/bars/<symbol>`. Report charts
       (monthly heatmap, histograms, optimizer grids) are for Apache ECharts, which can draw more
       than time series.
-- [ ] **Plot registry on `Cond`**: strategies currently compute indicator values (e.g. `sma5()`
-      in `logic()`) and throw them away - only buy/sell/short/cover booleans survive into
-      `Cond`. Add `cond.plot(name, series, pane=..., color=...)` so indicator values ride back
-      through `SingleAssetResult` (must stay off `self` - `PandasEngine._processing` is a pure
-      static function reused by `SparkEngine` inside an RDD map).
-  - [ ] Memoize `Indicator.__call__` while touching this - `sma5()` is currently evaluated
-        multiple times per strategy run.
-- [ ] **Server computes, client only renders.** Do not use KLineChart's/any chart library's
+- [x] **Plot registry on `Cond`**: `cond.plot(name, series, pane=..., color=...)`. The lines come
+      back in `SingleAssetResult.plots` for the live preview only; runs don't save them.
+  - [ ] Memoize `Indicator.__call__` - `sma5()` is calculated again on every call.
+- [x] **Server computes, client only renders.** Do not use KLineChart's/any chart library's
       built-in indicator engine for strategy indicators - feed precomputed series in as
       overlays so the chart can never disagree with the backtest.
 - [x] **Signal markers from `build_trade_list`**: the chart's Run button starts a run, and its
@@ -131,9 +127,9 @@ earlier items unblock or de-risk later ones.
       natural pub/sub bus between the live-trading process and web workers.
 - [ ] **"Live update" - build the code-edit loop first, live-market-data loop second** (they
       share little):
-  - [ ] Editor (Monaco/CodeMirror) + re-run endpoint that recomputes the full visible window
-        for one symbol on every edit - no incremental indicators needed at this scale, and it
-        guarantees chart == backtest.
+  - [x] Live preview: saving a strategy in any editor recalculates the shown symbol's lines and
+        signals (`Middleware/preview.py`), with no backtest and no restart.
+  - [ ] Editor in the page (Monaco/CodeMirror).
   - [ ] Live IB bar close -> recompute -> push over websocket. Depends on repairing
         `auto_trading` (see below) and on the broker-adapter split.
 - [ ] **Sandbox the strategy runner before any multi-user use.** Running user-submitted

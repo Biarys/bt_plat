@@ -12,7 +12,8 @@ A run is asked for with a spec, plain JSON that is enough to repeat it:
 Each run gets a folder, runs/<id>/:
 
     spec.json        the spec, with every Settings field filled in
-    status.json      state (queued, running, done, failed), times and the error
+    status.json      state (queued, running, done, failed), times, the error, and code: a hash of
+                     the strategy's file when the run was asked for
     trades.csv       result.trade_list
     equity.csv       Equity, Benchmark (statistics.benchmark) and Drawdown_pct
                      (statistics.drawdown), by date. Runs saved before have only Equity
@@ -24,8 +25,8 @@ The state is kept on disk, not in memory, so every process of the server sees th
 Runs go to a process pool. RunService assumes it is the only one using its folder: when it
 starts, runs left queued or running by a server that stopped are marked failed.
 """
-import importlib
 import json
+import multiprocessing
 import os
 import re
 import traceback
@@ -42,6 +43,7 @@ import pandas as pd
 from Backtest import constants as C
 from Backtest.data_reader import ReaderFactory
 from Backtest.settings import Settings
+from .strategy_code import code_hash, load_strategy, version
 
 QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 _ID = re.compile(r"[0-9a-f]{12}")
@@ -65,6 +67,7 @@ class RunService:
         self.folder = folder
         self.workers = workers
         self._pool = None
+        self._pool_code = None
         os.makedirs(folder, exist_ok=True)
         for run in self.list_runs():
             if run["state"] in (QUEUED, RUNNING):
@@ -80,7 +83,7 @@ class RunService:
         folder = os.path.join(self.folder, run_id)
         os.makedirs(folder)
         _write_json(os.path.join(folder, "spec.json"), spec)
-        _set_status(folder, QUEUED, id=run_id, created=_now())
+        _set_status(folder, QUEUED, id=run_id, created=_now(), code=code_hash(spec["strategy"]))
         if self.workers == 0:
             _execute(spec, folder)
         else:
@@ -94,8 +97,15 @@ class RunService:
         return run_id
 
     def _get_pool(self):
+        code = version()
+        if self._pool is not None and code != self._pool_code:
+            # its workers keep the code they imported. They finish the runs they were given
+            self._pool.shutdown(wait=False)
+            self._pool = None
         if self._pool is None:
-            self._pool = ProcessPoolExecutor(self.workers)
+            # spawn, so a worker imports from disk and doesn't copy the server's modules
+            self._pool = ProcessPoolExecutor(self.workers, mp_context=multiprocessing.get_context("spawn"))
+            self._pool_code = code
         return self._pool
 
     def status(self, run_id):
@@ -188,7 +198,7 @@ def _check(spec):
     """The spec with defaults and every Settings field filled in, or ValueError."""
     if not isinstance(spec, dict):
         raise ValueError("the spec must be a JSON object")
-    strategy = _strategy(spec.get("strategy"))
+    strategy = load_strategy(spec.get("strategy"))
     settings = Settings(**(spec.get("settings") or {}))
     params = spec.get("params") or {}
     defaults = strategy_params(strategy)
@@ -204,19 +214,11 @@ def _check(spec):
     return {"strategy": spec["strategy"], "settings": asdict(settings), "params": params, "data": data}
 
 
-def _strategy(path):
-    module, _, name = (path or "").partition(":")
-    try:
-        return getattr(importlib.import_module(module), name)
-    except (ImportError, AttributeError, ValueError) as error:
-        raise ValueError(f"no strategy {path!r}, give it as module:Class") from error
-
-
 def _execute(spec, folder):
     """Runs one spec and saves the result in folder. Runs in a worker process."""
     _set_status(folder, RUNNING, started=_now())
     try:
-        strategy = _strategy(spec["strategy"])
+        strategy = load_strategy(spec["strategy"])
         run = strategy(strategy.__name__, settings=Settings(**spec["settings"]))
         for name, value in spec["params"].items():
             setattr(run, name, value)

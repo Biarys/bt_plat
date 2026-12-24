@@ -8,13 +8,17 @@ class StrategySMALong(bt.Backtest):
 
         def logic(self, current_asset, cond):
             
-            sma_fast = SMA(current_asset, "Close", self.fast)
-            sma_slow = SMA(current_asset, "Close", self.slow)
+            sma_fast = SMA(current_asset, "Close", self.fast)()
+            sma_slow = SMA(current_asset, "Close", self.slow)()
 
-            cond.buy = sma_fast() > sma_slow()
-            cond.sell = sma_fast() < sma_slow()
+            cond.buy = sma_fast > sma_slow
+            cond.sell = sma_fast < sma_slow
+
+            # lines on the chart page
+            cond.plot("SMA fast", sma_fast, color="orange")
+            cond.plot("SMA slow", sma_slow, color="blue")
             
-            # shortCond = sma_fast() < sma_slow()
-            # coverCond = sma_fast() > sma_slow()
+            # shortCond = sma_fast < sma_slow
+            # coverCond = sma_fast > sma_slow
 
             # return buyCond, sellCond, shortCond, coverCond

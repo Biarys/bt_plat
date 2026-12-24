@@ -12,6 +12,7 @@
     #runs-box { max-height: 20rem; overflow-y: auto; }
     #runs tbody tr { cursor: pointer; }
     #runs td, #runs th { padding: 0.15rem 0.75rem; }
+    #preview-error { max-height: 14rem; overflow: auto; white-space: pre-wrap; }
     #options .form-group { margin-right: 1rem; }
     #options label { font-size: 0.8rem; margin-bottom: 0; }
     #options input[type=number], #options select { width: 8rem; }
@@ -44,6 +45,8 @@
             </table>
         </div>
     </details>
+    <div id="preview-status" class="small text-muted">&nbsp;</div>
+    <pre id="preview-error" class="alert alert-danger small mb-1" hidden></pre>
     <div id="hover" class="small text-muted mb-1">&nbsp;</div>
     <div id="chart"></div>
     <p class="small text-muted mt-2">
@@ -66,31 +69,41 @@
         upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN,
     }, 0);
     const volume = chart.addSeries(LightweightCharts.HistogramSeries, { priceFormat: { type: "volume" } }, 1);
+    // the strategy's lines (cond.plot) by name: {series, pane}
+    const plotLines = new Map();
     // pane sizes are shares of the chart's height. setHeight changes the shares of the others too
-    const SIZES = [6, 1, 2, 1];   // candles, volume, equity, drawdown
-    const sizePanes = () => chart.panes().forEach((pane, i) => pane.setStretchFactor(SIZES[i]));
-    sizePanes();
+    function sizePanes() {
+        candles.getPane().setStretchFactor(6);
+        volume.getPane().setStretchFactor(1);
+        for (const { series, pane } of plotLines.values()) if (pane !== "price") series.getPane().setStretchFactor(1.5);
+        if (equitySeries) {
+            equitySeries.getPane().setStretchFactor(2);
+            drawdownSeries.getPane().setStretchFactor(1);
+        }
+    }
 
     const markers = LightweightCharts.createSeriesMarkers(candles, []);
 
     // the run's equity, on a log scale since the benchmark can be many times larger, and its
-    // drawdown in %. Their panes are made with the first run, so a page without one has none
+    // drawdown in %. Their panes are there only while a run's results are shown
     const EQUITY = "#2962ff", BENCHMARK = "#9e9e9e";
     const WHOLE = { type: "price", precision: 0, minMove: 1 };
     let equitySeries = null, benchmarkSeries = null, drawdownSeries = null;
+    sizePanes();
 
     function makeRunPanes() {
+        const first = chart.panes().length;
         equitySeries = chart.addSeries(LightweightCharts.LineSeries,
-            { color: EQUITY, lineWidth: 2, title: "Equity", priceLineVisible: false, priceFormat: WHOLE }, 2);
+            { color: EQUITY, lineWidth: 2, title: "Equity", priceLineVisible: false, priceFormat: WHOLE }, first);
         benchmarkSeries = chart.addSeries(LightweightCharts.LineSeries,
-            { color: BENCHMARK, lineWidth: 1, title: "Benchmark", priceLineVisible: false, priceFormat: WHOLE }, 2);
+            { color: BENCHMARK, lineWidth: 1, title: "Benchmark", priceLineVisible: false, priceFormat: WHOLE }, first);
         equitySeries.priceScale().applyOptions({ mode: LightweightCharts.PriceScaleMode.Logarithmic });
         drawdownSeries = chart.addSeries(LightweightCharts.BaselineSeries, {
             baseValue: { type: "price", price: 0 },
             bottomLineColor: DOWN, bottomFillColor1: DOWN + "66", bottomFillColor2: DOWN + "22",
             topLineColor: DOWN, topFillColor1: "transparent", topFillColor2: "transparent",
             lineWidth: 1, title: "Drawdown", priceFormat: { type: "percent" }, priceLineVisible: false,
-        }, 3);
+        }, first + 1);
         sizePanes();
     }
 
@@ -137,18 +150,31 @@
         }];
     }
 
+    // a signal of the live preview. It has no share count or profit, those need a run
+    function signalMarker({ time, side, price }) {
+        const up = side === "Buy" || side === "Cover";
+        return {
+            time, position: up ? "belowBar" : "aboveBar", shape: up ? "arrowUp" : "arrowDown", color: up ? UP : DOWN,
+            text: `${side} signal @ ${price}`,
+        };
+    }
+
     async function showTrades() {
+        const id = runId, symbol = select.value;
+        const trades = await getJson(`/api/runs/${id}/trades?symbol=${encodeURIComponent(symbol)}`);
+        // the run was closed or the symbol changed meanwhile
+        if (runId === id && select.value === symbol) drawMarkers(trades.flatMap(tradeMarkers));
+        return trades.length;
+    }
+
+    function drawMarkers(all) {
         markerTexts = new Map();
-        if (!runId || !select.value) { markers.setMarkers([]); return; }
-        const trades = await getJson(`/api/runs/${runId}/trades?symbol=${encodeURIComponent(select.value)}`);
-        const all = trades.flatMap(tradeMarkers);
         // markers must be in time order. Dates as YYYY-MM-DD and seconds both sort this way
         all.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
         for (const marker of all) {
             markerTexts.set(marker.time, [...(markerTexts.get(marker.time) || []), marker.text]);
         }
         markers.setMarkers(all.map(({ text, ...marker }) => marker));
-        return trades.length;
     }
 
     // the crosshair gives daily times as {year, month, day}
@@ -192,8 +218,9 @@
     }
 
     async function showParams(name) {
-        paramsBox.replaceChildren();
         const { params } = await getJson(`/api/strategies/${encodeURIComponent(name)}`);
+        if (strategySelect.value !== name) return;   // another one was chosen meanwhile
+        paramsBox.replaceChildren();
         // a param without a default (type null) takes any number
         for (const param of params) addInput(paramsBox, "param", param.name, param.type || "float", param.default);
     }
@@ -275,8 +302,146 @@
     }
 
     function clearRunResult() {
-        for (const series of [equitySeries, benchmarkSeries, drawdownSeries]) series?.setData([]);
+        // a pane goes with its last series
+        for (const series of [equitySeries, benchmarkSeries, drawdownSeries]) if (series) chart.removeSeries(series);
+        equitySeries = benchmarkSeries = drawdownSeries = null;
+        sizePanes();
         statisticsTable.hidden = true;
+    }
+
+    // back to the live preview, when the code or the form no longer match the run shown
+    function closeRun() {
+        if (!runId) return;
+        runStatus.textContent = `Run ${runId} is under Past runs`;
+        runStatus.title = "";
+        runId = null;
+        runDone = false;
+        keepInUrl();
+        clearRunResult();
+        markCurrentRun();
+        drawMarkers(signals.map(signalMarker));
+    }
+
+    // Live preview: the lines and signals of the shown symbol, from the code on disk now and the
+    // values in the form. The arrows are its signals until a run is done, then the run's trades
+    const previewStatus = document.getElementById("preview-status");
+    const previewError = document.getElementById("preview-error");
+    const LINE_COLORS = ["#ff9800", "#2962ff", "#9c27b0", "#00897b", "#e91e63", "#795548"];
+    let signals = [];
+    let previewRequest = 0;
+    // the last good answer as text, to tell whether an edit changed anything
+    let previewShown = null;
+
+    function drawPlots(times, plots) {
+        const kept = new Set(plots.map(plot => plot.name));
+        for (const [name, line] of plotLines) {
+            const plot = plots.find(plot => plot.name === name);
+            // a line that moves to another pane is made again
+            if (!kept.has(name) || plot.pane !== line.pane) {
+                chart.removeSeries(line.series);
+                plotLines.delete(name);
+            }
+        }
+        plots.forEach((plot, i) => {
+            const color = plot.color || LINE_COLORS[i % LINE_COLORS.length];
+            let line = plotLines.get(plot.name);
+            if (!line) {
+                let index = 0;
+                const neighbor = [...plotLines.values()].find(other => other.pane === plot.pane);
+                if (plot.pane !== "price") index = neighbor ? neighbor.series.getPane().paneIndex() : chart.panes().length;
+                line = { pane: plot.pane, series: chart.addSeries(LightweightCharts.LineSeries,
+                    { title: plot.name, lineWidth: 1, priceLineVisible: false, crosshairMarkerVisible: false }, index) };
+                plotLines.set(plot.name, line);
+                // above the equity, if a run is shown
+                if (index && !neighbor && equitySeries) line.series.getPane().moveTo(equitySeries.getPane().paneIndex());
+            }
+            line.series.applyOptions({ color });
+            // a time without a value is a gap
+            line.series.setData(times.map((time, j) => plot.values[j] === null ? { time } : { time, value: plot.values[j] }));
+        });
+        sizePanes();
+    }
+
+    function clearPreview() {
+        previewRequest++;   // an answer still on its way is for the old symbol or strategy
+        previewShown = null;
+        signals = [];
+        drawPlots([], []);
+        previewError.hidden = true;
+        if (!runDone) drawMarkers([]);
+    }
+
+    function showPreviewError(message, traceback) {
+        previewStatus.textContent = "The code or a value has an error. The chart shows the last version that worked";
+        previewError.textContent = traceback ? `${message}\n\n${traceback}` : message;
+        previewError.hidden = false;
+    }
+
+    // afterEdit: the code was saved. A run that is shown is closed if that changed anything
+    async function showPreview(afterEdit = false) {
+        const request = ++previewRequest;
+        const shownRun = runId;
+        const symbol = select.value;
+        if (!strategySelect.value || !symbol) return;
+        previewStatus.textContent = "Updating the preview...";
+        try {
+            const response = await fetch("/api/preview", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ strategy: strategySelect.value, symbol, ...formValues() }),
+            });
+            const text = await response.text();
+            if (request !== previewRequest) return;   // a newer one is on its way
+            if (!response.ok) throw new Error(`the server answered ${response.status}`);
+            const result = JSON.parse(text);
+            if (result.error) { showPreviewError(result.error, result.traceback); return; }
+
+            drawPlots(result.times, result.plots);
+            signals = result.signals;
+            // not a run that was started after the edit
+            if (afterEdit && text !== previewShown && runId === shownRun) closeRun();
+            previewShown = text;
+            if (!runDone) drawMarkers(signals.map(signalMarker));
+            previewError.hidden = true;
+            previewStatus.textContent = `Live preview of ${symbol}: ${result.plots.length} lines, ` +
+                `${signals.length} signals, updated ${new Date().toLocaleTimeString()}`;
+        } catch (error) {
+            if (request === previewRequest) showPreviewError(error.message);
+        }
+    }
+
+    // the params in the form after an edit: new defaults, and the values the user changed
+    async function refreshParams() {
+        const changed = {};
+        for (const input of paramsBox.querySelectorAll("[data-kind]")) {
+            const value = input.type === "checkbox" ? input.checked : input.value;
+            const initial = JSON.parse(input.dataset.default);
+            if (String(value) !== String(initial ?? "")) changed[input.dataset.name] = value;
+        }
+        await showParams(strategySelect.value);
+        fillForm(changed, {});
+    }
+
+    // the server tells when a .py file is saved. Only while the page is visible: a browser allows
+    // few open connections to one server, and a hidden page would hold one
+    let codeVersion = null, codeEvents = null;
+
+    async function codeSaved(event) {
+        const first = codeVersion === null;
+        if (event.data === codeVersion) return;
+        codeVersion = event.data;
+        if (first) return;
+        // code that can't be loaded: the preview shows the error
+        await refreshParams().catch(() => {});
+        await showPreview(true);
+    }
+
+    function followCode() {
+        codeEvents?.close();
+        codeEvents = null;
+        if (document.hidden) return;
+        codeEvents = new EventSource("/api/code");
+        codeEvents.onmessage = codeSaved;
     }
 
     const runsTable = document.getElementById("runs");
@@ -341,6 +506,7 @@
     async function openRun(id) {
         runId = id;
         runDone = false;
+        clearPreview();   // the lines and signals of the values the form had
         try {
             const run = await getJson(`/api/runs/${id}`);
             if (runId !== id) return;   // another run was opened meanwhile
@@ -351,9 +517,12 @@
                 if (runId !== id) return;
             }
             fillForm(run.params, run.settings);
+            showPreview();
             await follow(id);
         } catch (error) {
-            if (runId === id) runStatus.textContent = `Could not load run ${id}: ${error.message}`;
+            if (runId !== id) return;
+            runStatus.textContent = `Could not load run ${id}: ${error.message}`;
+            showPreview();
         }
     }
 
@@ -364,7 +533,7 @@
         runId = id;
         runDone = false;
         keepInUrl();
-        markers.setMarkers([]);
+        drawMarkers(signals.map(signalMarker));
         clearRunResult();
         showRuns();
         while (true) {
@@ -381,7 +550,8 @@
                 const all = run.statistics.All;
                 const [count] = await Promise.all([showTrades(), showRunResult(id)]);
                 runStatus.textContent = `Run ${id}: net profit ${money(all["Net profit"])}, ` +
-                    `${count} trades on ${select.value}`;
+                    `${count} trades on ${select.value}` +
+                    (run.code_changed ? ". The code changed since, so the lines may not match these trades" : "");
                 runStatus.title = "";
                 showRuns();
                 return;
@@ -428,8 +598,9 @@
             keepInUrl();
             status.textContent = `${bars.length} bars`;
             if (runId && runDone) {
+                const id = runId;
                 const count = await showTrades();
-                runStatus.textContent = `Run ${runId}: ${count} trades on ${symbol}`;
+                if (runId === id) runStatus.textContent = `Run ${id}: ${count} trades on ${symbol}`;
             }
         } catch (error) {
             status.textContent = `Could not load ${symbol}: ${error.message}`;
@@ -441,7 +612,11 @@
         for (const symbol of symbols) select.add(new Option(symbol, symbol));
         const wanted = new URLSearchParams(location.search).get("symbol");
         if (symbols.includes(wanted)) select.value = wanted;
-        select.addEventListener("change", () => show(select.value));
+        select.addEventListener("change", async () => {
+            clearPreview();
+            await show(select.value);
+            showPreview();
+        });
         if (!symbols.length) { status.textContent = "No symbols in the data folder"; return; }
         await show(select.value);
 
@@ -449,12 +624,25 @@
         for (const field of await getJson("/api/settings")) {
             addInput(settingsBox, "setting", field.name, field.type, field.default, field.choices);
         }
-        strategySelect.addEventListener("change", () => showParams(strategySelect.value));
+        strategySelect.addEventListener("change", async () => {
+            closeRun();
+            clearPreview();
+            // code that can't be loaded: the preview shows the error
+            await showParams(strategySelect.value).catch(() => paramsBox.replaceChildren());
+            showPreview();
+        });
+        document.getElementById("options").addEventListener("change", () => {
+            closeRun();
+            showPreview();
+        });
+        followCode();
+        document.addEventListener("visibilitychange", followCode);
         runButton.addEventListener("click", startRun);
 
         showRuns();
-        if (strategySelect.value) await showParams(strategySelect.value);
+        if (strategySelect.value) await showParams(strategySelect.value).catch(() => {});
         if (runId) await openRun(runId);
+        else await showPreview();
     }
 
     start().catch(error => { status.textContent = `Could not load the symbols: ${error.message}`; });

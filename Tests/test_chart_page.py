@@ -19,6 +19,7 @@ import tempfile
 import threading
 import unittest
 import urllib.request
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
@@ -26,6 +27,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 
 sys.path.append(sys.path[0] + "/..")
 from Middleware import app
+from Tests.test_preview import LIVE
 
 try:
     from playwright.sync_api import Error as PlaywrightError, sync_playwright
@@ -57,9 +59,16 @@ class TestChartPage(unittest.TestCase):
             cls.playwright.stop()
             raise unittest.SkipTest(f"no browser for Playwright, run: uv run playwright install chromium\n{error}")
 
+        # the watched folder, with a strategy that a test edits
+        cls.code = tempfile.mkdtemp()
+        cls.write_code(LIVE.format(fast=5, name="first"))
+        sys.path.append(cls.code)
+        cls.environment = mock.patch.dict(os.environ, {"BT_CODE": cls.code})
+        cls.environment.start()
         cls.runs = tempfile.mkdtemp()
         app.config.update(TESTING=True, BT_READER="csv_files", BT_DATA=FOLDER, BT_RUNS=cls.runs, BT_WORKERS=0,
-                          BT_STRATEGIES={"SMA long": "main:StrategySMALong", "Broken": "Tests.test_runs:Broken"})
+                          BT_STRATEGIES={"SMA long": "main:StrategySMALong", "Broken": "Tests.test_runs:Broken",
+                                        "Live": "live_page_code:Live"})
         cls.server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.server.server_port}"
@@ -76,6 +85,15 @@ class TestChartPage(unittest.TestCase):
         cls.browser.close()
         cls.playwright.stop()
         shutil.rmtree(cls.runs)
+        cls.environment.stop()
+        sys.path.remove(cls.code)
+        sys.modules.pop("live_page_code", None)
+        shutil.rmtree(cls.code)
+
+    @classmethod
+    def write_code(cls, text):
+        with open(os.path.join(cls.code, "live_page_code.py"), "w") as file:
+            file.write(text)
 
     def setUp(self):
         self.page = self.browser.new_page(viewport={"width": 1400, "height": 900})
@@ -206,8 +224,8 @@ class TestChartPage(unittest.TestCase):
         self.page.select_option("#strategy", "Broken")
         self.page.click("#run")
         self.wait_for_text("#run-status", "failed")
-        lengths = "[equitySeries, benchmarkSeries, drawdownSeries].map(series => series.data().length)"
-        self.assertEqual(self.page.evaluate(lengths), [0, 0, 0])
+        self.assertEqual(self.page.evaluate("[equitySeries, benchmarkSeries, drawdownSeries]"), [None] * 3)
+        self.assertEqual(self.page.evaluate("chart.panes().length"), 2)
         self.assertTrue(self.page.locator("#statistics").is_hidden())
 
     def test_changing_symbol_after_a_run(self):
@@ -238,6 +256,76 @@ class TestChartPage(unittest.TestCase):
         self.assertEqual(self.page.locator("#param-fast").input_value(), "10")
         self.assertEqual(self.page.locator("#param-slow").input_value(), "25")
         self.assertEqual(self.page.locator("#setting-buy_on").input_value(), "Open")
+
+    def lines(self):
+        return self.page.evaluate("[...plotLines.keys()]")
+
+    def preview(self, symbol, strategy, **values):
+        request = urllib.request.Request(f"{self.base}/api/preview", headers={"Content-Type": "application/json"},
+                                         data=json.dumps({"strategy": strategy, "symbol": symbol, **values}).encode())
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)
+
+    def test_preview_without_a_run(self):
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "SMA long")
+        self.wait_for_text("#preview-status", "Live preview of AAPL: 2 lines")
+        self.assertEqual(self.lines(), ["SMA fast", "SMA slow"])
+        expected = self.preview("AAPL", "SMA long")
+        self.assertEqual(self.page.evaluate("markers.markers().length"), len(expected["signals"]))
+        self.assertEqual(self.page.evaluate("plotLines.get('SMA slow').series.data().at(-1).value"),
+                         expected["plots"][1]["values"][-1])
+        self.assertNotIn("run", self.query())
+
+        # the values in the form are used
+        self.page.click("#options summary")
+        self.page.fill("#param-fast", "10")
+        self.page.press("#param-fast", "Tab")
+        expected = self.preview("AAPL", "SMA long", params={"fast": 10})
+        self.page.wait_for_function("count => markers.markers().length === count", arg=len(expected["signals"]))
+
+        self.page.select_option("#symbol", "JPM")
+        self.wait_for_text("#preview-status", "Live preview of JPM")
+
+    def test_saving_the_code_updates_the_chart(self):
+        self.addCleanup(self.write_code, LIVE.format(fast=5, name="first"))
+        self.open("/chart?symbol=AAPL")
+        self.page.select_option("#strategy", "Live")
+        self.wait_for_text("#preview-status", "1 lines")
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "net profit")
+        self.page.evaluate("chart.timeScale().setVisibleRange({from: '2015-01-02', to: '2016-01-04'})")
+
+        # a line in its own pane, above the equity
+        self.write_code(LIVE.format(fast=50, name="second").replace("line)\n", 'line, pane="own")\n'))
+        self.page.wait_for_function("plotLines.has('second')", timeout=15000)
+        self.assertEqual(self.lines(), ["second"])
+        self.assertEqual(self.page.locator("#param-fast").input_value(), "50")
+        self.assertEqual(self.page.evaluate("markers.markers().length"), len(self.preview("AAPL", "Live")["signals"]))
+        # the run no longer matches the code, so it is closed. The zoom stays
+        self.assertNotIn("run", self.query())
+        self.assertTrue(self.page.locator("#statistics").is_hidden())
+        self.assertEqual(self.page.evaluate("chart.panes().length"), 3)
+        visible = self.page.evaluate("chart.timeScale().getVisibleRange()")
+        # a few days may differ: the price axis is narrower without the equity
+        for edge, expected in (("from", "2015-01-02"), ("to", "2016-01-04")):
+            self.assertLess(abs(pd.Timestamp(visible[edge]) - pd.Timestamp(expected)), pd.Timedelta(days=10))
+
+        # a run's panes go below it
+        self.page.click("#run")
+        self.wait_for_text("#run-status", "net profit")
+        self.assertEqual(self.page.evaluate("[plotLines.get('second').series, equitySeries, drawdownSeries]"
+                                            ".map(series => series.getPane().paneIndex())"), [2, 3, 4])
+
+        # an error is shown, and the chart stays as it was
+        self.write_code("class Live(\n")
+        self.page.locator("#preview-error").wait_for()
+        self.assertIn("SyntaxError", self.text("#preview-error"))
+        self.assertEqual(self.lines(), ["second"])
+        self.write_code(LIVE.format(fast=50, name="third"))
+        self.page.wait_for_function("plotLines.has('third')", timeout=15000)
+        self.assertTrue(self.page.locator("#preview-error").is_hidden())
+        self.errors = [error for error in self.errors if "status of 400" not in error]
 
     def test_opening_a_past_run(self):
         self.open("/chart?symbol=AAPL")

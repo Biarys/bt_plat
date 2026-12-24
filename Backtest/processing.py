@@ -413,6 +413,8 @@ class SingleAssetResult:
     trades: pd.DataFrame = field(default_factory=pd.DataFrame)
     custom_stop: pd.DataFrame = field(default_factory=pd.DataFrame)
     entry_rank: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # what cond.plot was given. Only kept for the chart, a backtest leaves it empty
+    plots: list = field(default_factory=list)
 
 @dataclass
 class Repeater:
@@ -443,6 +445,33 @@ class Cond:
     stops: list = field(default_factory=list)
     targets: list = field(default_factory=list)
     rank: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
+    plots: list = field(default_factory=list)
+
+    def plot(self, name, series, pane="price", color=None):
+        """
+        Draws a line on the chart page, such as an indicator. It doesn't change the backtest.
+
+        Inputs:
+            - name: label of the line, used once per strategy
+            - series: Series of numbers or booleans with the asset's dates. Missing values are gaps
+            - pane: "price" draws over the candles. Any other name is a pane of its own below
+              them, shared by the lines that give the same name
+            - color: a CSS color such as "orange" or "#2962ff". None picks one
+        """
+        if not isinstance(name, str) or not name:
+            raise TypeError(f"cond.plot needs a name, got {name!r}.")
+        if any(plot["name"] == name for plot in self.plots):
+            raise ValueError(f"cond.plot already has a line named {name!r}.")
+        if not isinstance(pane, str) or not pane:
+            raise TypeError(f"the pane of cond.plot({name!r}) must be a name, got {pane!r}.")
+        if color is not None and not isinstance(color, str):
+            raise TypeError(f"the color of cond.plot({name!r}) must be text, got {color!r}.")
+        if not isinstance(series, pd.Series):
+            hint = " Call the indicator: sma(), not sma." if callable(series) else ""
+            raise TypeError(f"cond.plot({name!r}) takes a Series, got {type(series).__name__}.{hint}")
+        if not (pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series)):
+            raise TypeError(f"cond.plot({name!r}) takes numbers, got dtype {series.dtype}.")
+        self.plots.append({"name": name, "series": series, "pane": pane, "color": color})
 
     def apply_stop(self, buy_or_short, current_asset, stop_length, trail=False):
         """
@@ -521,6 +550,9 @@ class Cond:
                 raise TypeError(f"cond.{side} must be a boolean Series, got dtype {value.dtype}.")
             if not value.index.equals(index):
                 raise ValueError(f"cond.{side} must have the same dates as the asset's data.")
+        for plot in self.plots:
+            if not plot["series"].index.equals(index):
+                raise ValueError(f"cond.plot({plot['name']!r}) must have the same dates as the asset's data.")
 
     def _combine(self):
         conds = [self.buy, self.sell, self.short, self.cover]

@@ -1,8 +1,9 @@
 import dataclasses
 import os
+import time
 
 import pandas as pd
-from flask import abort, current_app, jsonify, render_template, request
+from flask import Response, abort, current_app, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 from Backtest import constants as C
@@ -10,7 +11,9 @@ from Backtest.data_reader import ReaderFactory
 from . import app
 from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
 from Backtest.statistics import UNITS
-from .runs import RunNotDone, RunNotFound, RunService, _strategy, strategy_params
+from .preview import chart_times as _times, preview, symbol_keys as _symbols
+from .runs import RunNotDone, RunNotFound, RunService, strategy_params
+from .strategy_code import code_hash, load_strategy, version
 
 # where the chart reads prices from: a ReaderFactory type and its path. Set BT_READER and BT_DATA
 # in the environment, or app.config before the first request
@@ -25,11 +28,6 @@ app.config.setdefault("BT_WORKERS", int(os.environ.get("BT_WORKERS", 2)))
 
 def _reader():
     return ReaderFactory(current_app.config["BT_READER"], current_app.config["BT_DATA"])
-
-
-def _symbols(reader):
-    """Symbol name -> reader key. The csv_files reader's keys are file names."""
-    return {key.split(".csv")[0]: key for key in reader.keys}
 
 
 def _runs():
@@ -57,14 +55,6 @@ def _run_not_found(error):
 @app.errorhandler(RunNotDone)
 def _run_not_done(error):
     return jsonify(error=str(error)), 409
-
-
-def _times(index):
-    """Times as the chart takes them: YYYY-MM-DD if every one is at midnight, else seconds since 1970."""
-    index = pd.DatetimeIndex(index)
-    if (index == index.normalize()).all():
-        return index.strftime("%Y-%m-%d").tolist()
-    return index.as_unit("s").asi8.tolist()
 
 
 def _date(value, name):
@@ -163,9 +153,62 @@ def strategy(name):
     path = current_app.config["BT_STRATEGIES"].get(name)
     if path is None:
         abort(404, f"no strategy {name!r}")
+    try:
+        cls = load_strategy(path)
+    except ValueError as error:
+        abort(400, str(error))
     params = [{"name": param, "type": None if default is None else type(default).__name__, "default": default}
-              for param, default in strategy_params(_strategy(path)).items()]
+              for param, default in strategy_params(cls).items()]
     return jsonify(name=name, params=params)
+
+
+def _spec(body):
+    """The spec for RunService and preview, from the JSON a page sent."""
+    if not isinstance(body, dict):
+        abort(400, "send a JSON object")
+    path = current_app.config["BT_STRATEGIES"].get(body.get("strategy"))
+    if path is None:
+        abort(400, f"no strategy {body.get('strategy')!r}")
+    return {"strategy": path, "settings": body.get("settings"), "params": body.get("params"),
+            "data": {"reader": current_app.config["BT_READER"], "path": current_app.config["BT_DATA"]}}
+
+
+@app.route("/api/preview", methods=["POST"])
+def run_preview():
+    """
+    The plots and signals of one symbol from the code on disk now, without a backtest:
+    {strategy, symbol, settings, params}, as for POST /api/runs. Returns {code, times, plots,
+    signals}, see preview.calculate, or {error, traceback} if the code or a value is wrong. That
+    is a 200 too: while code is being edited it is an ordinary answer.
+    """
+    body = request.get_json(silent=True)
+    spec = _spec(body)
+    if body.get("symbol") not in _symbols(_reader()):
+        abort(404, f"no prices for {body.get('symbol')!r}")
+    return jsonify(preview(spec, body["symbol"]))
+
+
+@app.route("/api/code")
+def code_events():
+    """
+    Server-sent events for a page that follows the code: its version at once, and again each time
+    a .py file under BT_CODE is saved.
+    """
+    def events():
+        sent, last = None, 0
+        # the browser connects again by itself after this many ms, e.g. when the server restarts
+        yield "retry: 1000\n\n"
+        while True:
+            current = version()
+            if current != sent:
+                sent, last = current, time.monotonic()
+                yield f"data: {current}\n\n"
+            elif time.monotonic() - last > 10:
+                # a comment. Writing is the only way to notice that the page is gone
+                last = time.monotonic()
+                yield ": still here\n\n"
+            time.sleep(0.5)
+    return Response(events(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 @app.route("/api/runs", methods=["POST"])
@@ -175,14 +218,7 @@ def submit_run():
     are Settings fields and params attributes of the strategy class, both optional. The prices
     are the ones the chart reads. Returns 202 with {id} at once, the run goes on in a worker.
     """
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict):
-        abort(400, "send a JSON object")
-    path = current_app.config["BT_STRATEGIES"].get(body.get("strategy"))
-    if path is None:
-        abort(400, f"no strategy {body.get('strategy')!r}")
-    spec = {"strategy": path, "settings": body.get("settings"), "params": body.get("params"),
-            "data": {"reader": current_app.config["BT_READER"], "path": current_app.config["BT_DATA"]}}
+    spec = _spec(request.get_json(silent=True))
     try:
         run_id = _runs().submit(spec)
     except (TypeError, ValueError) as error:
@@ -222,13 +258,16 @@ def list_runs():
 @app.route("/api/runs/<run_id>")
 def run_status(run_id):
     """
-    {id, state, created, started, finished, error, strategy, settings, params}, and the summary
-    statistics once done. strategy is its name in /api/strategies, or null if it isn't listed.
+    {id, state, created, started, finished, error, code, code_changed, strategy, settings, params},
+    and the summary statistics once done. strategy is its name in /api/strategies, or null if it
+    isn't listed. code_changed tells whether the strategy's file is different now, null for runs
+    saved before this was kept.
     """
     service = _runs()
     status = service.status(run_id)
     spec = service.spec(run_id)
-    status.update(strategy=_strategy_name(spec["strategy"]), settings=spec["settings"], params=spec["params"])
+    status.update(strategy=_strategy_name(spec["strategy"]), settings=spec["settings"], params=spec["params"],
+                  code_changed=status["code"] != code_hash(spec["strategy"]) if status.get("code") else None)
     if status["state"] == "done":
         status["statistics"] = service.statistics(run_id)
     return jsonify(status)
