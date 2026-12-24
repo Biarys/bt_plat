@@ -6,6 +6,31 @@ import pandas as pd
 from Backtest import constants as C
 
 logger = logging.getLogger(__name__)
+# warnings already given in this process, so that an optimization doesn't repeat them on every run
+_warned = set()
+
+
+def warn_missing(name, data):
+    """
+    Warns about empty prices or volume between an asset's first and last bar. Indicators can go
+    empty there: TA-Lib's moving averages stay empty on every later bar, so the asset stops trading.
+    """
+    for column in (C.OPEN, C.HIGH, C.LOW, C.CLOSE, C.VOLUME):
+        if column not in data.columns:
+            continue
+        empty = data[column].isna().to_numpy()
+        if not empty.any() or empty.all():
+            continue
+        # empty bars before the first value or after the last one aren't gaps
+        filled = (~empty).nonzero()[0]
+        gaps = empty[filled[0]:filled[-1]].nonzero()[0] + filled[0]
+        if not len(gaps):
+            continue
+        message = (f"{name} has no {column} on {len(gaps)} bar(s), the first on {data.index[gaps[0]]}. "
+                   "Indicators can be empty from there on.")
+        if message not in _warned:
+            _warned.add(message)
+            logger.warning(message)
 
 
 def prepare_data(data, name, runs_at, use_complete_candles_only=True):
@@ -122,4 +147,6 @@ class ReaderFactory:
             raise ValueError(f"Unsupported file_type: {file_type}")
 
     def read_data(self, key):
-        return self.reader.read_data(key)
+        name, data = self.reader.read_data(key)
+        warn_missing(name, data)
+        return name, data

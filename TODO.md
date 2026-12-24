@@ -107,6 +107,9 @@ earlier items unblock or de-risk later ones.
       benchmark, and histograms of the trades by return and by days held. Drawn with Apache ECharts.
 - [x] **Plot registry on `Cond`**: `cond.plot(name, series, pane=..., color=...)`. The lines come
       back in `SingleAssetResult.plots` for the live preview only; runs don't save them.
+  - [x] **TA-Lib for indicators** (`talib.RSI(...)` in `logic`, sample `StrategyRSI` in `main.py`), and a
+        warning in the log when an asset's prices have gaps.
+  - [ ] Show the gap warnings on the chart page, not only in the log.
   - [ ] Memoize `Indicator.__call__` - `sma5()` is calculated again on every call.
 - [x] **Server computes, client only renders.** Do not use KLineChart's/any chart library's
       built-in indicator engine for strategy indicators - feed precomputed series in as

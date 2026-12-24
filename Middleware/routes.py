@@ -24,7 +24,7 @@ from .strategy_code import code_hash, load_strategy, version
 app.config.setdefault("BT_READER", os.environ.get("BT_READER", "csv_files"))
 app.config.setdefault("BT_DATA", os.environ.get("BT_DATA", os.path.join("Tests", "MultiCharts", "data")))
 # strategies the page can run: name -> module:Class
-app.config.setdefault("BT_STRATEGIES", {"SMA long": "main:StrategySMALong"})
+app.config.setdefault("BT_STRATEGIES", {"SMA long": "main:StrategySMALong", "TA-Lib RSI": "main:StrategyRSI"})
 # where runs are saved, and how many run at once (0 runs them inside the request, for tests)
 app.config.setdefault("BT_RUNS", os.environ.get("BT_RUNS", "runs"))
 app.config.setdefault("BT_WORKERS", int(os.environ.get("BT_WORKERS", 2)))

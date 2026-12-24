@@ -201,7 +201,13 @@ in a pane of its own. Backtests ignore it.
 
 Indicators ([Backtest/indicators.py](Backtest/indicators.py)) subclass `Indicator` and do their
 work in `__call__`, so strategy code reads `sma5()` rather than `sma5`. They return a Series; `SMA` takes
-one column name. Each condition set on `cond` must be a boolean Series with the asset's dates, or
+one column name. Everything else comes from TA-Lib (`talib.RSI(current_asset["Close"], 14)`, see `StrategyRSI` in
+[main.py](main.py)), whose functions take Series and return Series with the same dates. Keep our `SMA` and `ATR`:
+the AmiBroker and MultiCharts comparisons use them, and TA-Lib's `ATR` starts a bar later. Don't use TA-Lib's
+global settings (`set_unstable_period`), which worker processes don't get. Round two averages before comparing them
+(`talib.SMA(close, 5).round(8)`): when they are equal, float noise decides which is higher and trades move by a day.
+Our `SMA` rounds to 4 decimals. Many TA-Lib functions stay empty after
+a gap in the prices, so `ReaderFactory.read_data` warns about gaps, once per process. Each condition set on `cond` must be a boolean Series with the asset's dates, or
 `_processing` raises (`Cond._check`). Timeframe helpers
 (`time_frame_set` / `time_frame_restore`) live in [Backtest/algos.py](Backtest/algos.py).
 

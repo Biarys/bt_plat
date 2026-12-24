@@ -1,3 +1,5 @@
+import talib
+
 import Backtest.platform_core as bt
 from Backtest.indicators import SMA
 
@@ -22,3 +24,18 @@ class StrategySMALong(bt.Backtest):
             # coverCond = sma_fast > sma_slow
 
             # return buyCond, sellCond, shortCond, coverCond
+
+
+class StrategyRSI(bt.Backtest):
+    """Buys when the RSI comes back up from oversold, sells once it is overbought. Uses TA-Lib."""
+    period = 14
+    oversold = 30
+    overbought = 70
+
+    def logic(self, current_asset, cond):
+        rsi = talib.RSI(current_asset["Close"], self.period)
+
+        cond.buy = (rsi > self.oversold) & (rsi.shift() <= self.oversold)
+        cond.sell = rsi > self.overbought
+
+        cond.plot("RSI", rsi, pane="RSI", color="purple")

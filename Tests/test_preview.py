@@ -160,12 +160,15 @@ class TestEditedCode(unittest.TestCase):
         self.write("class Live(\n")
         self.assertIn("SyntaxError", self.preview()["error"])
         self.assertEqual(self.client.get("/api/strategies/Live").status_code, 400)
-        self.write(LIVE.format(fast=5, name="fixed").replace("self.fast)", "self.nope)"))
+        # another size than the fixed code: Python takes a file of the same size, saved in the same second, as unchanged
+        self.write(LIVE.format(fast=5, name="fixed").replace("self.fast)", "self.nope_nope)"))
         result = self.preview()
         self.assertIn("nope", result["error"])
         self.assertIn("live_code.py", result["traceback"])
         self.write(LIVE.format(fast=5, name="fixed"))
-        self.assertEqual(self.preview()["plots"][0]["name"], "fixed")
+        result = self.preview()
+        self.assertNotIn("error", result, result.get("traceback"))
+        self.assertEqual(result["plots"][0]["name"], "fixed")
 
     def test_bad_requests(self):
         self.assertIn("margin", self.preview(settings={"margin": 2})["error"])
