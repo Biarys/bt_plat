@@ -55,7 +55,7 @@ and link under the chart). Data comes from `/api/symbols` and `/api/bars/<symbol
 
 ```bash
 uv run flask --app Middleware run            # --debug, or Middleware/start_flask.ps1, to work on the app itself
-uv run python -m unittest Tests.test_api Tests.test_runs Tests.test_preview
+uv run python -m unittest Tests.test_api Tests.test_runs Tests.test_preview Tests.test_optimizations
 uv run playwright install chromium            # once, for the browser tests below
 uv run python -m unittest Tests.test_chart_page
 ```
@@ -77,6 +77,12 @@ rest. The chart adds equity and benchmark (log scale) and drawdown panes and a s
 State is on disk so every server process sees it; on start, runs left queued or running are
 marked failed. `/chart?symbol=&run=` draws a run's trades as markers. `GET /api/runs` lists every run with its
 changed settings and a few statistics, shown under "Past runs", where a click opens a run.
+**Optimizer on the page**: `POST /api/optimizations` takes a run's body plus `grid` `{name: [values]}` (params
+or settings, at most 1000 combinations) and saves it in `runs/optimizations/<id>/`
+([Middleware/optimizations.py](Middleware/optimizations.py)). One runs at a time, in a process of its own that uses
+`BT_OPTIMIZE_WORKERS` workers (default 4, 0 runs inside the request) and adds a line to `results.jsonl` per
+combination. It stops when the server closes its pipe, so `/stop` and a server that ends both stop it. The page
+shows a table, a heatmap when two values vary, and a click puts a combination in the form.
 **Live preview**: the chart draws the shown symbol's `cond.plot` lines and its signals from the code on
 disk, without a backtest. `POST /api/preview` runs [Middleware/preview.py](Middleware/preview.py) in a
 new Python process (about 1 s), which calls `PandasEngine._processing(keep_plots=True)`; a code error
@@ -148,7 +154,8 @@ A parameter is a `Settings` field (changed with `replace`) or an attribute the s
 sets, such as `fast = 5`, which `logic` reads as `self.fast`. The prices are read once; with
 `workers` the runs go to a process pool, so the strategy class must be importable.
 `universe=result.universe` gives every run the same universe, so it isn't scored again for each
-combination; `universe_size` can't be a parameter then.
+combination; `universe_size` can't be a parameter then. `run_grid` is the same search as a generator, a result
+as each combination finishes, which the web app uses.
 
 ### Writing a strategy
 

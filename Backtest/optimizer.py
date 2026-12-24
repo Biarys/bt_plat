@@ -1,6 +1,6 @@
 import itertools
 import logging
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import fields, replace
 
 import pandas as pd
@@ -38,22 +38,59 @@ def optimize(strategy, reader, params, settings=None, sort_by="Net profit", work
     if universe is not None and "universe_size" in params:
         raise ValueError("a given universe doesn't change with universe_size, leave one of them out.")
     frames = dict(reader.read_data(key) for key in reader.keys)
-    names = list(params)
-    combinations = [dict(zip(names, values)) for values in itertools.product(*params.values())]
+    combinations = grid_combinations(params)
     logger.info(f"Optimizing {strategy.__name__} over {len(combinations)} combinations.")
 
-    tasks = [(strategy, settings, combination) for combination in combinations]
-    if workers:
-        with ProcessPoolExecutor(workers, initializer=_share, initargs=(frames, universe)) as pool:
-            summaries = list(pool.map(_run_task, tasks))
-    else:
-        _share(frames, universe)
-        summaries = [_run_task(task) for task in tasks]
+    summaries = [None] * len(combinations)
+    for i, summary, error in run_grid(strategy, frames, combinations, settings, workers, universe):
+        if error is not None:
+            raise error
+        summaries[i] = summary
 
     result = pd.concat([pd.DataFrame(combinations), pd.DataFrame(summaries)], axis=1)
     if sort_by is not None:
         result = result.sort_values(sort_by, ascending=False, kind="stable", ignore_index=True)
     return result
+
+
+def grid_combinations(params):
+    """Every combination of the values in {name: values}, as a list of {name: value}."""
+    return [dict(zip(params, values)) for values in itertools.product(*params.values())]
+
+
+def run_grid(strategy, frames, combinations, settings, workers=None, universe=None, should_stop=lambda: False):
+    """
+    Runs the combinations and yields (index, summary, error) as each one finishes, in any order
+    with workers. summary is None if the combination raised error, and the others go on.
+    should_stop is asked between runs, and at least twice a second with workers: once it is true,
+    the runs already going are finished without their results, and no more are started.
+    frames is {asset name: prices}, the rest is as for optimize.
+    """
+    tasks = [(strategy, settings, combination) for combination in combinations]
+    if not workers:
+        _share(frames, universe)
+        for i, task in enumerate(tasks):
+            if should_stop():
+                return
+            try:
+                summary, error = _run_task(task), None
+            except Exception as raised:
+                summary, error = None, raised
+            yield i, summary, error
+        return
+
+    pool = ProcessPoolExecutor(workers, initializer=_share, initargs=(frames, universe))
+    try:
+        futures = {pool.submit(_run_task, task): i for i, task in enumerate(tasks)}
+        pending = set(futures)
+        while pending and not should_stop():
+            done, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            for future in done:
+                error = future.exception()
+                yield futures[future], None if error else future.result(), error
+    finally:
+        # also when the caller stops reading the results
+        pool.shutdown(cancel_futures=True)
 
 
 def _check_params(strategy, params):

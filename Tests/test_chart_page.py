@@ -67,6 +67,7 @@ class TestChartPage(unittest.TestCase):
         cls.environment.start()
         cls.runs = tempfile.mkdtemp()
         app.config.update(TESTING=True, BT_READER="csv_files", BT_DATA=FOLDER, BT_RUNS=cls.runs, BT_WORKERS=0,
+                          BT_OPTIMIZE_WORKERS=0,
                           BT_STRATEGIES={"SMA long": "main:StrategySMALong", "Broken": "Tests.test_runs:Broken",
                                         "Live": "live_page_code:Live"})
         cls.server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
@@ -351,6 +352,95 @@ class TestChartPage(unittest.TestCase):
         self.page.wait_for_function("id => document.querySelector('#runs tr.table-active')?.dataset.id === id",
                                     arg=self.run_id)
         self.assertEqual(self.page.locator("#runs tr.table-active").count(), 1)
+
+    def grid_row(self, index, name, *values):
+        """Fills in a row of the grid: start, stop and step."""
+        row = self.page.locator("#grid > div").nth(index)
+        row.locator("select").select_option(name)
+        for field, value in zip(("start", "stop", "step"), values):
+            row.locator(f"input[name={field}]").fill(str(value))
+        return row
+
+    def test_optimizing(self):
+        self.open(f"/chart?symbol=AAPL&run={self.run_id}")
+        self.wait_for_text("#run-status", "net profit")
+        self.page.select_option("#strategy", "SMA long")
+        self.page.click("#optimizer summary")
+        self.grid_row(0, "fast", 5, 10, 5)
+        self.grid_row(1, "slow", 30, 90, 30)
+        self.assertEqual(self.text("#grid-size"), "6 combinations")
+        self.page.click("#optimize")
+        self.wait_for_text("#optimize-status", "done, 6 of 6 combinations")
+
+        job = self.api(f"/api/optimizations/{self.page.locator('#optimizations').input_value()}")
+        self.assertEqual(job["grid"], [{"name": "fast", "values": [5, 10]}, {"name": "slow", "values": [30, 60, 90]}])
+        best = sorted(job["rows"], key=lambda row: -row["statistics"]["Net profit"])
+        first = self.page.locator("#results tbody tr").first
+        self.assertEqual(first.locator("td").all_text_contents()[:3],
+                         [str(best[0]["values"]["fast"]), str(best[0]["values"]["slow"]),
+                          f"${best[0]['statistics']['Net profit']:,.2f}"])
+        # the heatmap has a cell per pair, the best one the darkest
+        self.assertEqual(self.page.locator("#heatmap td").count(), 6)
+        cell = self.page.locator("#heatmap tbody tr").nth([5, 10].index(best[0]["values"]["fast"])) \
+            .locator("td").nth([30, 60, 90].index(best[0]["values"]["slow"]))
+        self.assertEqual(cell.evaluate("cell => cell.style.backgroundColor"), "rgb(14, 61, 126)")
+
+        # another statistic, then lowest first
+        self.page.click("#results th button:has-text('Trades')")
+        self.assertIn("Trades by fast", self.text("#heatmap caption"))
+        self.page.click("#results th button:has-text('Trades')")
+        fewest = min(row["statistics"]["Trades"] for row in job["rows"])
+        self.assertEqual(first.locator("td").nth(8).text_content(), f"{fewest:,.0f}")
+
+        # a click puts the values in the form and shows their preview
+        values = {name: int(first.locator("td").nth(i).text_content()) for i, name in enumerate(("fast", "slow"))}
+        first.locator("button").click()
+        self.wait_for_text("#run-status", "is in the form")
+        self.assertEqual({name: int(self.page.locator(f"#param-{name}").input_value()) for name in values}, values)
+        expected = self.preview("AAPL", "SMA long", params=values)
+        self.page.wait_for_function("count => markers.markers().length === count", arg=len(expected["signals"]))
+        self.assertNotIn("run", self.query())
+
+        # an earlier one opens again after a reload
+        self.page.reload()
+        self.page.locator(f'#optimizations option[value="{job["id"]}"]').wait_for(state="attached")
+        self.page.click("#optimizer summary")
+        self.page.select_option("#optimizations", job["id"])
+        self.wait_for_text("#optimize-status", "done, 6 of 6")
+        self.assertEqual(self.page.locator("#results tbody tr").count(), 6)
+
+    def test_grid_values(self):
+        self.open("/chart?symbol=AAPL")
+        self.page.click("#optimizer summary")
+        self.page.click("#optimize")
+        self.wait_for_text("#optimize-error", "Fill in start, stop and step")
+        values = "gridValues()"
+        for name, fields, expected in (("fast", (5, 20, 5), [5, 10, 15, 20]),
+                                       ("fast", (5, 19, 5), [5, 10, 15]),
+                                       ("fast", (5, 5, 1), [5]),
+                                       ("pct_invest", (0.1, 0.3, 0.1), [0.1, 0.2, 0.3])):
+            with self.subTest(fields=fields):
+                self.grid_row(0, name, *fields)
+                self.assertEqual(self.page.evaluate(values), {name: expected})
+        for fields, message in (((5, 20, ""), "fill in start, stop and step"), ((5, 20, 0), "step must be above 0"),
+                                ((20, 5, 1), "stop is below start"), ((5, 20, 2.5), "takes whole numbers"),
+                                ((1, 5000, 1), "at most 1,000")):
+            with self.subTest(fields=fields):
+                self.grid_row(0, "fast", *fields)
+                self.assertIn(message, self.text("#grid-size"))
+
+        # a setting that isn't a number has a checkbox per choice
+        row = self.grid_row(0, "buy_on")
+        self.assertEqual(row.locator("input[type=number]").count(), 0)
+        row.get_by_label("Open").check()
+        row.get_by_label("Close").check()
+        self.assertEqual(sorted(self.page.evaluate(values)["buy_on"]), ["Close", "Open"])
+        self.assertEqual(self.text("#grid-size"), "2 combinations")
+
+        self.grid_row(0, "fast", 5, 10, 5)
+        self.grid_row(1, "fast", 20, 20, 1)
+        self.page.click("#optimize")
+        self.wait_for_text("#optimize-error", "fast is in two rows")
 
     def test_a_bad_value_is_not_sent(self):
         self.open("/chart?symbol=AAPL")

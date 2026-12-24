@@ -12,6 +12,16 @@
     #runs-box { max-height: 20rem; overflow-y: auto; }
     #runs tbody tr { cursor: pointer; }
     #runs td, #runs th { padding: 0.15rem 0.75rem; }
+    #grid input[type=number] { width: 7rem; }
+    #grid label { font-size: 0.8rem; margin: 0 0.4rem 0 0.75rem; }
+    #results-box { max-height: 24rem; overflow: auto; }
+    #results tbody tr, #heatmap td[data-row] { cursor: pointer; }
+    #results td, #results th { padding: 0.15rem 0.75rem; }
+    #results th button { font-weight: inherit; }
+    #heatmap-box { overflow-x: auto; }
+    #heatmap { border-collapse: separate; border-spacing: 2px; }
+    #heatmap td, #heatmap th { padding: 0.25rem 0.6rem; text-align: right; }
+    #heatmap td[data-row]:hover { outline: 2px solid #212529; }
     #preview-error { max-height: 14rem; overflow: auto; white-space: pre-wrap; }
     #options .form-group { margin-right: 1rem; }
     #options label { font-size: 0.8rem; margin-bottom: 0; }
@@ -35,6 +45,36 @@
         <summary>Params and settings <small class="text-muted">(changed values only are sent)</small></summary>
         <div class="d-flex flex-wrap mt-2" id="params"></div>
         <div class="d-flex flex-wrap" id="settings"></div>
+    </details>
+    <details id="optimizer" class="mb-2">
+        <summary>Optimize <small id="optimize-status" class="text-muted"></small></summary>
+        <div class="small text-muted mt-2">
+            Every combination of these values is run. The rest comes from Params and settings.
+            Start 5, stop 20, step 5 tries 5, 10, 15 and 20.
+        </div>
+        <div id="grid"></div>
+        <div class="form-inline mt-1">
+            <button id="grid-add" type="button" class="btn btn-outline-secondary btn-sm">Add a value to vary</button>
+            <button id="optimize" type="button" class="btn btn-primary btn-sm ml-2">Optimize</button>
+            <button id="optimize-stop" type="button" class="btn btn-outline-danger btn-sm ml-2" hidden>Stop</button>
+            <span id="grid-size" class="small text-muted ml-2"></span>
+            <label for="optimizations" class="small ml-4 mr-2">Earlier</label>
+            <select id="optimizations" class="form-control form-control-sm"></select>
+        </div>
+        <pre id="optimize-error" class="alert alert-danger small mt-2 mb-1" hidden></pre>
+        <div id="heatmap-box" class="mt-2" hidden>
+            <table id="heatmap" class="small">
+                <caption class="py-1" style="caption-side: top"></caption>
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <div id="results-box" class="mt-2" hidden>
+            <table id="results" class="table table-sm table-hover small w-auto mb-0">
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+        </div>
     </details>
     <details id="past-runs" class="mb-2">
         <summary>Past runs <small id="runs-status" class="text-muted"></small></summary>
@@ -223,6 +263,7 @@
         paramsBox.replaceChildren();
         // a param without a default (type null) takes any number
         for (const param of params) addInput(paramsBox, "param", param.name, param.type || "float", param.default);
+        updateGridNames();
     }
 
     // {params, settings} with the values that differ from the defaults. Throws on a bad number
@@ -578,6 +619,350 @@
         }
     }
 
+    // Optimizer: runs every combination of the values in the grid, see /api/optimizations
+    const byId = id => document.getElementById(id);
+    const grid = byId("grid"), gridSize = byId("grid-size");
+    const optimizeButton = byId("optimize"), stopButton = byId("optimize-stop");
+    const optimizeStatus = byId("optimize-status"), optimizeError = byId("optimize-error");
+    const optimizationSelect = byId("optimizations");
+    const resultsTable = byId("results"), heatmap = byId("heatmap");
+    // one hue, light to dark for low to high
+    const HEAT = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced",
+        "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+    // the optimization shown, as the API gave it, and how its rows are sorted
+    let optimization = null;
+    let sortBy = "Net profit", sortDown = true;
+
+    const formInputs = () => [...document.querySelectorAll("#options [data-kind]")];
+
+    function addGridRow() {
+        const row = document.createElement("div");
+        row.className = "form-inline mt-1";
+        const name = Object.assign(document.createElement("select"), { className: "form-control form-control-sm" });
+        name.setAttribute("aria-label", "Param or setting to vary");
+        const values = document.createElement("span");
+        values.className = "form-inline";
+        name.addEventListener("change", () => { showValueFields(row); showGridSize(); });
+        const remove = Object.assign(document.createElement("button"),
+            { type: "button", className: "btn btn-link btn-sm", textContent: "Remove" });
+        remove.addEventListener("click", () => { row.remove(); showGridSize(); });
+        row.append(name, values, remove);
+        grid.append(row);
+        updateGridNames();
+        // the first one that isn't varied yet
+        const used = new Set([...grid.children].filter(other => other !== row).map(other => other.children[0].value));
+        const free = [...name.options].find(option => !used.has(option.value));
+        if (free) name.value = free.value;
+        showValueFields(row);
+    }
+
+    const gridInput = row => formInputs().find(input => input.dataset.name === row.children[0].value);
+
+    // the fields for the values of the row's param or setting: start, stop and step for a number, a
+    // checkbox per choice for the others. Left as they are if they already fit
+    function showValueFields(row) {
+        const input = gridInput(row), box = row.children[1];
+        const { name, type } = input?.dataset || {};
+        const choices = type === "bool" ? ["true", "false"] : input?.options ? [...input.options].map(option => option.value) : null;
+        const fields = JSON.stringify([name, type, choices]);
+        if (box.dataset.fields === fields) return;
+        box.dataset.fields = fields;
+        box.replaceChildren();
+        if (!input) return;
+        const add = (text, attributes) => {
+            const label = Object.assign(document.createElement("label"), { textContent: text });
+            const field = Object.assign(document.createElement("input"), attributes);
+            if (field.type === "checkbox") { field.className = "mr-1"; label.prepend(field); }
+            else { field.className = "form-control form-control-sm ml-1"; label.append(field); }
+            box.append(label);
+        };
+        if (choices) for (const choice of choices) add(choice, { type: "checkbox", value: choice });
+        else if (type === "str") add("Values, with commas between", { type: "text" });
+        else for (const part of ["Start", "Stop", "Step"]) {
+            add(part, { type: "number", step: type === "int" ? "1" : "any", name: part.toLowerCase() });
+        }
+    }
+
+    // the names to choose from, after the strategy or its code changed
+    function updateGridNames() {
+        for (const row of grid.children) {
+            const name = row.children[0], chosen = name.value;
+            name.replaceChildren(...[["Params", "param"], ["Settings", "setting"]].map(([label, kind]) => {
+                const group = Object.assign(document.createElement("optgroup"), { label });
+                group.append(...formInputs().filter(input => input.dataset.kind === kind)
+                    .map(input => new Option(input.dataset.name, input.dataset.name)));
+                return group;
+            }));
+            if ([...name.options].some(option => option.value === chosen)) name.value = chosen;
+            showValueFields(row);
+        }
+        showGridSize();
+    }
+
+    // the values of one row, none if it isn't filled in. Throws on a bad one
+    function rowValues(row) {
+        const { name, type } = gridInput(row).dataset;
+        const fields = [...row.children[1].querySelectorAll("input")];
+        if (fields[0].type === "checkbox") {
+            return fields.filter(field => field.checked).map(field => type === "bool" ? field.value === "true" : field.value);
+        }
+        if (type === "str") return [...new Set(fields[0].value.split(",").map(part => part.trim()).filter(part => part))];
+
+        // a number field with text that isn't a number has the value ""
+        if (fields.every(field => field.value === "" && !field.validity.badInput)) return [];
+        const [start, stop, step] = fields.map(field => field.value === "" ? NaN : Number(field.value));
+        if (![start, stop, step].every(Number.isFinite)) throw new Error(`${name}: fill in start, stop and step`);
+        if (type === "int" && ![start, stop, step].every(Number.isInteger)) throw new Error(`${name} takes whole numbers`);
+        if (step <= 0) throw new Error(`${name}: step must be above 0`);
+        if (stop < start) throw new Error(`${name}: stop is below start`);
+        // the small addition: 0.1 to 0.3 in steps of 0.1 is 1.9999999999999998 steps
+        const count = Math.floor((stop - start) / step + 1e-9) + 1;
+        if (count > 1000) throw new Error(`${name}: ${count.toLocaleString()} values, at most 1,000 are allowed`);
+        return Array.from({ length: count }, (_, i) => Number((start + i * step).toPrecision(12)));
+    }
+
+    // {name: values} from the rows that have values. Throws on a bad one
+    function gridValues() {
+        const result = {};
+        for (const row of grid.children) {
+            if (!gridInput(row)) continue;   // the strategy couldn't be loaded, so there are no names
+            const name = row.children[0].value, values = rowValues(row);
+            if (!values.length) continue;
+            if (name in result) throw new Error(`${name} is in two rows`);
+            result[name] = values;
+        }
+        return result;
+    }
+
+    function showGridSize() {
+        try {
+            const sizes = Object.values(gridValues()).map(values => values.length);
+            const size = sizes.reduce((product, size) => product * size, 1);
+            gridSize.textContent = sizes.length ? `${size.toLocaleString()} combination${size === 1 ? "" : "s"}` : "";
+        } catch (error) {
+            gridSize.textContent = error.message;
+        }
+    }
+
+    function showOptimizeError(message) {
+        optimizeError.textContent = message;
+        optimizeError.hidden = !message;
+    }
+
+    async function startOptimization() {
+        optimizeButton.disabled = true;
+        showOptimizeError("");
+        try {
+            const values = gridValues();
+            if (!Object.keys(values).length) throw new Error("Fill in start, stop and step for at least one value");
+            const response = await fetch("/api/optimizations", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ strategy: strategySelect.value, ...formValues(), grid: values }),
+            });
+            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `${response.status}`);
+            const { id } = await response.json();
+            await listOptimizations(id);
+            followOptimization(id);
+        } catch (error) {
+            showOptimizeError(`Could not optimize: ${error.message}`);
+        } finally {
+            optimizeButton.disabled = false;
+        }
+    }
+
+    // fills the Earlier list. Returns the newest one
+    async function listOptimizations(chosen) {
+        const all = await getJson("/api/optimizations");
+        optimizationSelect.replaceChildren(new Option(all.length ? "Choose one" : "None yet", ""), ...all.map(job => {
+            const varied = job.grid.map(({ name, values }) => `${name} (${values.length})`).join(" x ");
+            return new Option(`${job.created.replace("T", " ")}, ${job.strategy || "(not listed)"}: ${varied}`, job.id);
+        }));
+        optimizationSelect.value = chosen || "";
+        return all[0];
+    }
+
+    // shows an optimization, and its new rows every second until it ends
+    async function followOptimization(id) {
+        optimization = { id };
+        showOptimizeError("");
+        optimizeStatus.textContent = "Loading...";
+        byId("results-box").hidden = byId("heatmap-box").hidden = stopButton.hidden = true;
+        stopButton.disabled = false;
+        let shown = -1;
+        try {
+            while (true) {
+                const job = await getJson(`/api/optimizations/${id}`);
+                if (optimization?.id !== id) return;   // another one was chosen meanwhile
+                optimization = job;
+                const going = job.state === "queued" || job.state === "running";
+                const failed = job.rows.filter(row => row.error).length;
+                optimizeStatus.textContent = `${stopButton.disabled && going ? "stopping" : job.state}, ` +
+                    `${job.rows.length} of ${job.total} combinations` + (failed ? `, ${failed} with an error` : "") +
+                    (job.code_changed ? ". The code changed since" : "");
+                stopButton.hidden = !going;
+                if (job.state === "failed") showOptimizeError(job.error);
+                // unchanged rows are left alone, or a click could land on a row being replaced
+                if (job.rows.length !== shown) showResults();
+                shown = job.rows.length;
+                if (!going) return;
+                await sleep(1000);
+                if (optimization?.id !== id) return;
+            }
+        } catch (error) {
+            if (optimization?.id !== id) return;
+            optimizeStatus.textContent = "";
+            showOptimizeError(`Could not load the optimization: ${error.message}`);
+        }
+    }
+
+    async function stopOptimization() {
+        stopButton.disabled = true;
+        const response = await fetch(`/api/optimizations/${optimization.id}/stop`, { method: "POST" }).catch(() => null);
+        if (!response?.ok) {
+            stopButton.disabled = false;
+            showOptimizeError("Could not stop the optimization");
+        }
+    }
+
+    const asNumber = value => value === "inf" ? Infinity : value === "-inf" ? -Infinity : value;
+    const describe = values => optimization.grid.map(({ name }) => `${name}=${values[name]}`).join(", ");
+
+    function sortedRows() {
+        const value = row => asNumber(sortBy in row.values ? row.values[sortBy] : row.statistics?.[sortBy]);
+        return [...optimization.rows].sort((a, b) => {
+            const x = value(a) ?? null, y = value(b) ?? null;
+            // unknown values last, either way
+            if (x === null || y === null) return (x === null) - (y === null);
+            return (x < y ? -1 : x > y ? 1 : 0) * (sortDown ? -1 : 1);
+        });
+    }
+
+    function showResults() {
+        const { grid: varied, statistics, rows } = optimization;
+        byId("results-box").hidden = !rows.length;
+        if (![...varied, ...statistics].some(({ name }) => name === sortBy)) sortBy = "Net profit";
+        const head = document.createElement("tr");
+        for (const { name } of [...varied, ...statistics]) {
+            const sorted = name === sortBy;
+            const button = Object.assign(document.createElement("button"), { type: "button",
+                className: "btn btn-link btn-sm p-0", textContent: name + (sorted ? (sortDown ? " \u25bc" : " \u25b2") : "") });
+            button.addEventListener("click", () => {
+                sortDown = name === sortBy ? !sortDown : true;
+                sortBy = name;
+                showResults();
+            });
+            const th = document.createElement("th");
+            if (sorted) th.setAttribute("aria-sort", sortDown ? "descending" : "ascending");
+            th.append(button);
+            head.append(th);
+        }
+        resultsTable.tHead.replaceChildren(head);
+        resultsTable.tBodies[0].replaceChildren(...sortedRows().map(row => {
+            const tr = document.createElement("tr");
+            tr.title = row.error || "Put these values in the form";
+            varied.forEach(({ name }, i) => {
+                const td = document.createElement("td");
+                // a button in the first cell, so the keyboard can choose a row too
+                if (i === 0) td.append(Object.assign(document.createElement("button"),
+                    { type: "button", className: "btn btn-link btn-sm p-0", textContent: row.values[name] }));
+                else td.textContent = row.values[name];
+                tr.append(td);
+            });
+            if (row.error) {
+                tr.append(Object.assign(cell(row.error), { colSpan: statistics.length, className: "text-danger" }));
+            } else for (const { name, unit } of statistics) {
+                const td = cell(formatStatistic(row.statistics[name], unit));
+                td.className = "text-right" + (asNumber(row.statistics[name]) < 0 ? " text-danger" : "");
+                tr.append(td);
+            }
+            tr.addEventListener("click", () => useValues(row.values));
+            return tr;
+        }));
+        showHeatmap();
+    }
+
+    // the sorted statistic for each pair of values, if exactly two are varied
+    function showHeatmap() {
+        const { grid: varied, statistics, rows } = optimization;
+        const box = byId("heatmap-box");
+        box.hidden = varied.length !== 2 || !rows.length;
+        if (box.hidden) return;
+        // sorted by a param: keep showing a statistic
+        const { name: shown, unit } = statistics.find(({ name }) => name === sortBy) || statistics[0];
+        const [down, across] = varied;
+        const key = (a, b) => JSON.stringify([a, b]);
+        const byPair = new Map(rows.map(row => [key(row.values[down.name], row.values[across.name]), row]));
+        const numbers = rows.map(row => asNumber(row.statistics?.[shown])).filter(Number.isFinite);
+        const low = Math.min(...numbers), high = Math.max(...numbers);
+        heatmap.caption.textContent = `${shown} by ${down.name} (down) and ${across.name} (across). Darker is higher`;
+        const head = document.createElement("tr");
+        head.append(cell(`${down.name} \\ ${across.name}`, "th"), ...across.values.map(value => cell(value, "th")));
+        heatmap.tHead.replaceChildren(head);
+        heatmap.tBodies[0].replaceChildren(...down.values.map(a => {
+            const tr = document.createElement("tr");
+            tr.append(cell(a, "th"));
+            for (const b of across.values) {
+                const row = byPair.get(key(a, b));
+                const value = row?.statistics?.[shown];
+                const td = cell(row?.error ? "error" : formatStatistic(value, unit));
+                if (row) {
+                    td.dataset.row = "";
+                    td.title = `${describe(row.values)}\n` + (row.error ||
+                        statistics.map(({ name, unit }) => `${name}: ${formatStatistic(row.statistics[name], unit)}`).join("\n"));
+                    td.addEventListener("click", () => useValues(row.values));
+                }
+                const number = asNumber(value);
+                if (typeof number === "number") {
+                    const share = number === Infinity ? 1 : number === -Infinity ? 0 : high > low ? (number - low) / (high - low) : 0.5;
+                    const step = Math.round(share * (HEAT.length - 1));
+                    td.style.backgroundColor = HEAT[step];
+                    td.style.color = step >= 7 ? "#fff" : "#212529";
+                }
+                tr.append(td);
+            }
+            return tr;
+        }));
+    }
+
+    // puts a combination in the form with the values it was run with, so the preview shows it
+    async function useValues(values) {
+        const job = optimization;
+        if (!job.strategy) { showOptimizeError("This strategy isn't listed any more"); return; }
+        closeRun();
+        clearPreview();
+        strategySelect.value = job.strategy;
+        try {
+            await showParams(job.strategy);
+        } catch (error) {
+            showPreview();   // code that can't be loaded: the preview shows the error
+            return;
+        }
+        fillForm(job.params, job.settings);
+        fillForm(values, values);
+        runStatus.textContent = `${describe(values)} is in the form. Run shows its trades`;
+        runStatus.title = "";
+        showPreview();
+    }
+
+    async function startOptimizer() {
+        addGridRow();
+        addGridRow();
+        grid.addEventListener("input", showGridSize);
+        byId("grid-add").addEventListener("click", addGridRow);
+        optimizeButton.addEventListener("click", startOptimization);
+        stopButton.addEventListener("click", stopOptimization);
+        optimizationSelect.addEventListener("change", () => {
+            if (optimizationSelect.value) followOptimization(optimizationSelect.value);
+        });
+        const newest = await listOptimizations();
+        // one still going, after a reload
+        if (newest && (newest.state === "queued" || newest.state === "running")) {
+            optimizationSelect.value = newest.id;
+            followOptimization(newest.id);
+        }
+    }
+
     async function getJson(url) {
         const response = await fetch(url);
         if (!response.ok) throw new Error(`${url}: ${response.status}`);
@@ -641,6 +1026,7 @@
 
         showRuns();
         if (strategySelect.value) await showParams(strategySelect.value).catch(() => {});
+        startOptimizer().catch(error => { optimizeStatus.textContent = `could not load: ${error.message}`; });
         if (runId) await openRun(runId);
         else await showPreview();
     }

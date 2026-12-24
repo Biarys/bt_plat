@@ -120,9 +120,9 @@ earlier items unblock or de-risk later ones.
       and the summary statistics under the chart.
 - [x] **List of past runs** on the chart page, from `/api/runs`: strategy, changed values, state
       and a few statistics. Clicking one opens it.
-- [ ] **More of the API**: optimizer runs through the run service,
-      `/ws/stream`
-      for live push. Flask + polling won't do live push - either Flask-SocketIO or start
+- [x] **Optimizer runs from the page** (`Middleware/optimizations.py`): values to vary in the form,
+      progress, a sortable table, a heatmap for two values, and a click puts a combination in the form.
+- [ ] **More of the API**: `/ws/stream` for live push. Flask + polling won't do live push - either Flask-SocketIO or start
       new work on FastAPI. Redis (removed because nothing used it, `uv add redis`) is the
       natural pub/sub bus between the live-trading process and web workers.
 - [ ] **"Live update" - build the code-edit loop first, live-market-data loop second** (they

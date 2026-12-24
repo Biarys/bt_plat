@@ -29,6 +29,7 @@ import json
 import multiprocessing
 import os
 import re
+import time
 import traceback
 import uuid
 from concurrent.futures import ProcessPoolExecutor
@@ -57,21 +58,61 @@ class RunNotDone(RuntimeError):
     pass
 
 
-class RunService:
+class JobFolder:
+    """
+    Jobs saved in folder, each in <id>/ with a spec.json and a status.json. The base of RunService
+    and OptimizationService. Jobs left queued or running by a server that stopped are marked failed.
+    """
+    def __init__(self, folder):
+        self.folder = folder
+        os.makedirs(folder, exist_ok=True)
+        for job in self.list_runs():
+            if job["state"] in (QUEUED, RUNNING):
+                _set_status(self._path(job["id"]), FAILED, error="interrupted: the server stopped")
+
+    def _create(self, spec):
+        """Saves a checked spec as a new queued job. Returns its id and folder."""
+        job_id = uuid.uuid4().hex[:12]
+        folder = os.path.join(self.folder, job_id)
+        os.makedirs(folder)
+        _write_json(os.path.join(folder, "spec.json"), spec)
+        _set_status(folder, QUEUED, id=job_id, created=_now(), code=code_hash(spec["strategy"]))
+        return job_id, folder
+
+    def status(self, run_id):
+        """{id, state, created, started, finished, error}"""
+        return _read_json(os.path.join(self._path(run_id), "status.json"))
+
+    def spec(self, run_id):
+        return _read_json(os.path.join(self._path(run_id), "spec.json"))
+
+    def list_runs(self):
+        """The status of every run, newest first."""
+        runs = []
+        for name in os.listdir(self.folder):
+            path = os.path.join(self.folder, name, "status.json")
+            if _ID.fullmatch(name) and os.path.exists(path):
+                runs.append(_read_json(path))
+        return sorted(runs, key=lambda run: run.get("created", ""), reverse=True)
+
+    def _path(self, run_id):
+        # the id goes into a path, so only ids this service makes are let through
+        if not _ID.fullmatch(run_id or "") or not os.path.isdir(os.path.join(self.folder, run_id)):
+            raise RunNotFound(run_id)
+        return os.path.join(self.folder, run_id)
+
+
+class RunService(JobFolder):
     """
     - folder:  where the runs are saved
     - workers: processes for running backtests. 0 runs each one in submit, before it returns,
                which is handy for tests and debugging
     """
     def __init__(self, folder, workers=2):
-        self.folder = folder
+        super().__init__(folder)
         self.workers = workers
         self._pool = None
         self._pool_code = None
-        os.makedirs(folder, exist_ok=True)
-        for run in self.list_runs():
-            if run["state"] in (QUEUED, RUNNING):
-                _set_status(self._path(run["id"]), FAILED, error="interrupted: the server stopped")
 
     def submit(self, spec):
         """
@@ -79,11 +120,7 @@ class RunService:
         raises ValueError (or TypeError for an unknown Settings field) before anything is saved.
         """
         spec = _check(spec)
-        run_id = uuid.uuid4().hex[:12]
-        folder = os.path.join(self.folder, run_id)
-        os.makedirs(folder)
-        _write_json(os.path.join(folder, "spec.json"), spec)
-        _set_status(folder, QUEUED, id=run_id, created=_now(), code=code_hash(spec["strategy"]))
+        run_id, folder = self._create(spec)
         if self.workers == 0:
             _execute(spec, folder)
         else:
@@ -108,22 +145,6 @@ class RunService:
             self._pool_code = code
         return self._pool
 
-    def status(self, run_id):
-        """{id, state, created, started, finished, error}"""
-        return _read_json(os.path.join(self._path(run_id), "status.json"))
-
-    def spec(self, run_id):
-        return _read_json(os.path.join(self._path(run_id), "spec.json"))
-
-    def list_runs(self):
-        """The status of every run, newest first."""
-        runs = []
-        for name in os.listdir(self.folder):
-            path = os.path.join(self.folder, name, "status.json")
-            if _ID.fullmatch(name) and os.path.exists(path):
-                runs.append(_read_json(path))
-        return sorted(runs, key=lambda run: run.get("created", ""), reverse=True)
-
     def statistics(self, run_id):
         return _read_json(self._done(run_id, "statistics.json"))
 
@@ -145,12 +166,6 @@ class RunService:
         if self._pool is not None:
             self._pool.shutdown()
             self._pool = None
-
-    def _path(self, run_id):
-        # the id goes into a path, so only ids this service makes are let through
-        if not _ID.fullmatch(run_id or "") or not os.path.isdir(os.path.join(self.folder, run_id)):
-            raise RunNotFound(run_id)
-        return os.path.join(self.folder, run_id)
 
     def _done(self, run_id, name):
         state = self.status(run_id)["state"]
@@ -257,13 +272,15 @@ def _load_frame(path):
 def _summary_json(summary):
     """summary as {column: {statistic: value}}. JSON has no NaN or infinity: NaN is null and
     infinity "inf" or "-inf", e.g. the profit factor of a run without losses."""
-    def value(number):
-        if pd.isna(number):
-            return None
-        if np.isinf(number):
-            return "inf" if number > 0 else "-inf"
-        return float(number)
-    return {column: {name: value(number) for name, number in summary[column].items()} for column in summary}
+    return {column: {name: _json_number(number) for name, number in summary[column].items()} for column in summary}
+
+
+def _json_number(number):
+    if pd.isna(number):
+        return None
+    if np.isinf(number):
+        return "inf" if number > 0 else "-inf"
+    return float(number)
 
 
 def _set_status(folder, state, **fields):
@@ -277,7 +294,14 @@ def _write_json(path, value):
     temporary = f"{path}.{os.getpid()}.tmp"
     with open(temporary, "w") as file:
         json.dump(value, file, indent=1)
-    os.replace(temporary, path)
+    for attempt in range(10):
+        try:
+            return os.replace(temporary, path)
+        except PermissionError:
+            # Windows refuses while another process reads the file
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 def _read_json(path):

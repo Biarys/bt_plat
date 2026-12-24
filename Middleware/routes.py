@@ -1,5 +1,6 @@
 import dataclasses
 import os
+import threading
 import time
 
 import pandas as pd
@@ -11,6 +12,7 @@ from Backtest.data_reader import ReaderFactory
 from . import app
 from Backtest.settings import POSITION_SIZE_TYPES, PRICE_COLUMNS, Settings
 from Backtest.statistics import UNITS
+from .optimizations import OptimizationService
 from .preview import chart_times as _times, preview, symbol_keys as _symbols
 from .runs import RunNotDone, RunNotFound, RunService, strategy_params
 from .strategy_code import code_hash, load_strategy, version
@@ -24,6 +26,12 @@ app.config.setdefault("BT_STRATEGIES", {"SMA long": "main:StrategySMALong"})
 # where runs are saved, and how many run at once (0 runs them inside the request, for tests)
 app.config.setdefault("BT_RUNS", os.environ.get("BT_RUNS", "runs"))
 app.config.setdefault("BT_WORKERS", int(os.environ.get("BT_WORKERS", 2)))
+# processes one optimization uses, each with a copy of the prices (0 as above). Saved in BT_RUNS/optimizations
+app.config.setdefault("BT_OPTIMIZE_WORKERS", int(os.environ.get("BT_OPTIMIZE_WORKERS", min(4, os.cpu_count() or 1))))
+
+
+# two requests at once must not make two: a new service marks unfinished jobs failed
+_making_service = threading.Lock()
 
 
 def _reader():
@@ -33,9 +41,21 @@ def _reader():
 def _runs():
     """The app's RunService, made on first use from BT_RUNS and BT_WORKERS."""
     config = current_app.config
-    service = current_app.extensions.get("bt_runs")
-    if service is None or (service.folder, service.workers) != (config["BT_RUNS"], config["BT_WORKERS"]):
-        service = current_app.extensions["bt_runs"] = RunService(config["BT_RUNS"], config["BT_WORKERS"])
+    with _making_service:
+        service = current_app.extensions.get("bt_runs")
+        if service is None or (service.folder, service.workers) != (config["BT_RUNS"], config["BT_WORKERS"]):
+            service = current_app.extensions["bt_runs"] = RunService(config["BT_RUNS"], config["BT_WORKERS"])
+    return service
+
+
+def _optimizations():
+    """The app's OptimizationService, made like _runs."""
+    config = current_app.config
+    folder, workers = os.path.join(config["BT_RUNS"], "optimizations"), config["BT_OPTIMIZE_WORKERS"]
+    with _making_service:
+        service = current_app.extensions.get("bt_optimizations")
+        if service is None or (service.folder, service.workers) != (folder, workers):
+            service = current_app.extensions["bt_optimizations"] = OptimizationService(folder, workers)
     return service
 
 
@@ -230,6 +250,11 @@ def submit_run():
 _LISTED_STATISTICS = ("Net profit", "CAGR", "Max drawdown pct", "Sharpe", "Trades")
 
 
+def _changed_settings(settings):
+    defaults = dataclasses.asdict(Settings())
+    return {name: value for name, value in settings.items() if name not in defaults or value != defaults[name]}
+
+
 @app.route("/api/runs")
 def list_runs():
     """
@@ -239,19 +264,16 @@ def list_runs():
     done.
     """
     service = _runs()
-    defaults = dataclasses.asdict(Settings())
     runs = []
     for run in service.list_runs():
         spec = service.spec(run["id"])
-        settings = {name: value for name, value in spec["settings"].items()
-                    if name not in defaults or value != defaults[name]}
         statistics = None
         if run["state"] == "done":
             summary = service.statistics(run["id"])["All"]
             statistics = [{"name": name, "value": summary.get(name), "unit": UNITS[name]}
                           for name in _LISTED_STATISTICS]
         runs.append({**run, "strategy": _strategy_name(spec["strategy"]), "params": spec["params"],
-                     "settings": settings, "statistics": statistics})
+                     "settings": _changed_settings(spec["settings"]), "statistics": statistics})
     return jsonify(runs)
 
 
@@ -336,3 +358,67 @@ def run_statistics(run_id):
     rows = [{"name": name, "unit": UNITS.get(name), "values": {column: statistics[column].get(name) for column in columns}}
             for name in names]
     return jsonify(columns=columns, rows=rows)
+
+
+# the statistics shown for each combination of an optimization, from the summary's All column
+_OPTIMIZED_STATISTICS = ("Net profit", "CAGR", "Max drawdown pct", "Sharpe", "Profit factor", "Win rate", "Trades",
+                         "Time in market")
+
+
+def _grid(spec):
+    # a list, since Flask sorts the names of an object
+    return [{"name": name, "values": values} for name, values in spec["grid"].items()]
+
+
+@app.route("/api/optimizations", methods=["POST"])
+def submit_optimization():
+    """
+    Starts a run for every combination of values: {strategy, settings, params, grid}, as for POST
+    /api/runs, and grid is {name: [values]}, a name being a param or a setting. Returns 202 with
+    {id} at once.
+    """
+    body = request.get_json(silent=True)
+    spec = _spec(body)
+    try:
+        job_id = _optimizations().submit({**spec, "grid": body.get("grid")})
+    except (TypeError, ValueError) as error:
+        abort(400, str(error))
+    return jsonify(id=job_id), 202
+
+
+@app.route("/api/optimizations")
+def list_optimizations():
+    """Every optimization, newest first: [{id, state, created, total, strategy, params, settings, grid}],
+    settings being only the values that differ from the defaults."""
+    service = _optimizations()
+    jobs = []
+    for job in service.list_runs():
+        spec = service.spec(job["id"])
+        jobs.append({**job, "strategy": _strategy_name(spec["strategy"]), "params": spec["params"],
+                     "settings": _changed_settings(spec["settings"]), "grid": _grid(spec)})
+    return jsonify(jobs)
+
+
+@app.route("/api/optimizations/<job_id>")
+def optimization(job_id):
+    """
+    {id, state, created, started, finished, error, total, code_changed, strategy, params, settings,
+    grid: [{name, values}], statistics: [{name, unit}], rows: [{values, statistics, error}]}. rows
+    are the combinations finished so far, in that order.
+    """
+    service = _optimizations()
+    # the state first: once it is done, the rows read after it are complete
+    status, spec = service.status(job_id), service.spec(job_id)
+    rows = [{**row, "statistics": row["statistics"] and {name: row["statistics"].get(name) for name in _OPTIMIZED_STATISTICS}}
+            for row in service.results(job_id)]
+    return jsonify({**status, "strategy": _strategy_name(spec["strategy"]), "params": spec["params"],
+                    "settings": spec["settings"], "grid": _grid(spec), "rows": rows,
+                    "statistics": [{"name": name, "unit": UNITS[name]} for name in _OPTIMIZED_STATISTICS],
+                    "code_changed": status["code"] != code_hash(spec["strategy"]) if status.get("code") else None})
+
+
+@app.route("/api/optimizations/<job_id>/stop", methods=["POST"])
+def stop_optimization(job_id):
+    """Stops it once the runs going now are finished. Its finished rows are kept."""
+    _optimizations().stop(job_id)
+    return jsonify(id=job_id), 202
