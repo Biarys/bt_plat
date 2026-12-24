@@ -145,24 +145,48 @@ def strategies():
 
 # the allowed values of settings that aren't a price column
 _CHOICES = {"position_size_type": list(POSITION_SIZE_TYPES), "backtest_engine": list(ENGINES)}
-# what the form says about a setting that needs something, or does nothing in a backtest
+# the form's tooltip of each setting
 _NOTES = {
-    "position_size_type": "custom needs a strategy that sets self.custom_stop_size",
-    "backtest_engine": "spark needs Java, and isn't faster on one computer. The preview always uses pandas",
-    "use_complete_candles_only": "for live trading, a backtest ignores it",
+    "start_amount": "Cash the backtest starts with",
+    "buy_on": "Price a buy fills at. Open needs buy_delay 1 or more, or it might look-ahead if signals use High/Low/Close data",
+    "sell_on": "Price a sell fills at. Open needs sell_delay 1 or more, or it might look-ahead if signals use High/Low/Close data. Stops and targets have their own price",
+    "short_on": "Price a short fills at. Open needs short_delay 1 or more, or it might look-ahead if signals use High/Low/Close data",
+    "cover_on": "Price a cover fills at. Open needs cover_delay 1 or more, or it might look-ahead if signals use High/Low/Close data. Stops and targets have their own price",
+    "buy_delay": "Bars between the buy signal and the buy. 0 is the signal's own bar, 1 the next one",
+    "sell_delay": "Bars between the sell signal and the sell. Stops and targets don't wait",
+    "short_delay": "Bars between the short signal and the short. 0 is the signal's own bar, 1 the next one",
+    "cover_delay": "Bars between the cover signal and the cover. Stops and targets don't wait",
+    "pct_invest": "Share of the equity put in each trade, 0.1 is 10%. Only for position_size_type pct",
+    "margin": "Share of a trade paid in cash, the rest is borrowed. 1 borrows nothing, 0.5 buys twice the cash. "
+              "There is no margin call",
+    "round_to_decimals": "Decimal places in the number of shares, rounded down. 0 buys whole shares. "
+                         "Not for position_size_type share",
+    "position_size_type": "How trades are sized. pct: pct_invest of the equity. share: position_size_value shares. "
+                          "amount: position_size_value dollars. "
+                          "custom: needs a strategy that sets self.custom_stop_size",
+    "position_size_value": "Shares or dollars per trade. Only for position_size_type share or amount",
+    "commission_per_share": "Dollars per share, on every entry and exit. Added to commission_pct",
+    "commission_pct": "Share of the order's value, on every entry and exit. 0.001 is 0.1%",
+    "commission_min": "Least commission per order, in dollars. Alone, it is a fixed price per order",
+    "slippage": "How much worse every fill is, in price units: 0.01 is a cent. Added to slippage_pct",
+    "slippage_pct": "How much worse every fill is, as a share of the price. 0.001 is 0.1%",
+    "spread": "Gap between bid and ask, in price units. Every fill pays half. Added to spread_pct",
+    "spread_pct": "Gap between bid and ask, as a share of the price. Every fill pays half. 0.001 is 0.1%",
+    "backtest_engine": "Spark needs Java. Use it with many symbols or slow strategy code. The preview always uses pandas",
+    "use_complete_candles_only": "For live trading, a backtest ignores it",
 }
 
 
 @app.route("/api/settings")
 def settings_fields():
     """The Settings fields a run can set, in order: [{name, type, default, choices,
-    note}]. type is int, float, str or bool; choices lists the allowed values, or is null; note is a
-    text about the setting, or null."""
+    note}]. type is int, float, str or bool; choices lists the allowed values, or is null; note is
+    the tooltip."""
     fields = []
     for field in dataclasses.fields(Settings):
         choices = list(PRICE_COLUMNS) if field.name.endswith("_on") else _CHOICES.get(field.name)
         fields.append({"name": field.name, "type": field.type.__name__, "default": field.default,
-                       "choices": choices, "note": _NOTES.get(field.name)})
+                       "choices": choices, "note": _NOTES[field.name]})
     return jsonify(fields)
 
 

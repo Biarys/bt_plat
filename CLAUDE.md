@@ -100,7 +100,7 @@ done, then its trades; an edit or a changed form value closes the run. Load stra
 edit. Changes to `Backtest` or `Middleware` still need a server restart (`--debug` does it, and stops
 running backtests).
 The web app is a local, one-user interface to the backtester, so the page should in time offer
-whatever the Python API does. The chart's form lists `/api/settings` (every Settings field; `check_needs` in
+whatever the Python API does. The chart's form lists `/api/settings` (every Settings field, each with a tooltip in `_NOTES`, which a new setting needs; `check_needs` in
 `runs.py` refuses `custom` sizing for a strategy without `custom_stop_size`, and `spark` without Java) and `/api/strategies/<name>` params, and sends only
 changed values. Params are `strategy_params`: plain values (numbers, text, bools) the strategy class
 sets, like `fast = 5`; a value must have its default's type. API errors are JSON, `{error}`.

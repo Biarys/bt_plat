@@ -164,6 +164,7 @@ class TestApi(unittest.TestCase):
         self.assertEqual(fields["position_size_type"]["choices"], ["pct", "share", "amount", "custom"])
         self.assertEqual(fields["backtest_engine"]["choices"], ["pandas", "spark"])
         self.assertIn("live trading", fields["use_complete_candles_only"]["note"])
+        self.assertEqual([name for name, field in fields.items() if not field["note"]], [], "settings without a tooltip")
 
     def post(self, url, **body):
         response = self.client.post(url, json=body)
